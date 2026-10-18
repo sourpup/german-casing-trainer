@@ -525,3 +525,61 @@ fn main() {
     let _ = color_eyre::install();
     let _ = ratatui::run(|terminal| App::new(nouns, settings).run(terminal));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::App;
+    use super::Noun;
+    use super::Settings;
+    use insta::assert_snapshot;
+    use ratatui::{Terminal, backend::TestBackend};
+
+    fn generate_settings() -> Settings {
+        use super::Case;
+        use super::Gender;
+
+        let settings = super::Settings {
+            mode: super::TrainingMode::Easy,
+            frequency: 0.01,
+            genders: vec![Gender::Masculine, Gender::Feminine, Gender::Neuter],
+            cases: vec![
+                Case::Nominative,
+                Case::Accusative,
+                Case::Dative,
+                Case::Genitive,
+            ],
+        };
+
+        settings
+    }
+
+    fn generate_nouns() -> Vec<Noun> {
+        use super::Gender;
+
+        let trans = super::Translations {
+            en: vec!["Table".to_string()],
+        };
+        let word = Noun {
+            lemma: "Tisch".to_string(),
+            gender: Some(Gender::Masculine),
+            frequency: 0.99,
+            translations: trans,
+        };
+
+        vec![word]
+    }
+
+    #[test]
+    fn test_start_app() {
+        let settings = generate_settings();
+        let nouns = generate_nouns();
+
+        let app = App::new(nouns, settings);
+        let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
+        terminal
+            .draw(|frame| app.render(frame))
+            // .draw(|frame| frame.render_widget(&app, frame.area()))
+            .unwrap();
+        assert_snapshot!(terminal.backend());
+    }
+}
