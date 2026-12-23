@@ -161,6 +161,16 @@ struct Translations {
     en: Vec<String>,
 }
 
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
+enum WordType {
+    #[serde(rename = "noun")]
+    Noun,
+    #[serde(rename = "verb")]
+    Verb,
+    #[serde(rename = "adjective")]
+    Adjective,
+}
+
 // lemma is the base word, not including the article
 #[derive(Deserialize, Debug, Clone)]
 struct Noun {
