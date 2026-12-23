@@ -182,16 +182,6 @@ struct Word {
     translations: Translations,
 }
 
-#[allow(dead_code)]
-struct Verb {
-    sing_1: String,
-    sing_2: String,
-    sing_3: String,
-    plur_1: String,
-    plur_2: String,
-    plur_3: String,
-}
-
 fn parse_json(file_name: &str) -> std::result::Result<Vec<Word>, serde_json::Error> {
     use throbber::{CIRCLE_F, Throbber};
     let mut throbber = Throbber::default()
