@@ -173,7 +173,9 @@ enum WordType {
 
 // lemma is the base word, not including the article
 #[derive(Deserialize, Debug, Clone)]
-struct Noun {
+struct Word {
+    #[serde(rename = "type")]
+    word_type: WordType,
     gender: Option<Gender>,
     lemma: String,
     frequency: f32,
@@ -190,7 +192,7 @@ struct Verb {
     plur_3: String,
 }
 
-fn parse_json(file_name: &str) -> std::result::Result<Vec<Noun>, serde_json::Error> {
+fn parse_json(file_name: &str) -> std::result::Result<Vec<Word>, serde_json::Error> {
     use throbber::{CIRCLE_F, Throbber};
     let mut throbber = Throbber::default()
         .message("loading words...")
@@ -199,13 +201,13 @@ fn parse_json(file_name: &str) -> std::result::Result<Vec<Noun>, serde_json::Err
     throbber.start();
     let file = File::open(file_name).unwrap();
     let reader = BufReader::new(file);
-    from_reader::<_, Vec<Noun>>(reader)
+    from_reader::<_, Vec<Word>>(reader)
 }
 
 fn get_nouns(
-    mut data: Vec<Noun>,
+    mut data: Vec<Word>,
     frequency: f32,
-) -> std::result::Result<Vec<Noun>, serde_json::Error> {
+) -> std::result::Result<Vec<Word>, serde_json::Error> {
     data.retain(|x| x.gender.is_some() && x.frequency > frequency);
     Ok(data)
 }
@@ -245,13 +247,13 @@ struct App {
     input_mode: InputMode,
     /// History of recorded messages
     messages: Vec<String>,
-    nouns: Vec<Noun>,
+    words: Vec<Word>,
     settings: Settings,
     answer: String,
 }
 
 // TODO: add
-fn generate_noun_question(nouns: Vec<Noun>, settings: Settings) -> Vec<String> {
+fn generate_noun_question(nouns: Vec<Word>, settings: Settings) -> Vec<String> {
     let mut rng = rand::rng();
     let index = rng.random_range(0..nouns.len());
     let word = &nouns[index];
@@ -315,13 +317,13 @@ enum InputMode {
 }
 
 impl App {
-    const fn new(nouns: Vec<Noun>, settings: Settings) -> Self {
+    const fn new(words: Vec<Word>, settings: Settings) -> Self {
         Self {
             input: String::new(),
             input_mode: InputMode::Question,
             messages: Vec::new(),
             character_index: 0,
-            nouns: nouns,
+            words: words,
             settings: settings,
             answer: String::new(),
         }
@@ -411,7 +413,7 @@ impl App {
         loop {
             if self.answer.is_empty() {
                 let mut messages =
-                    generate_noun_question(self.nouns.clone(), self.settings.clone());
+                    generate_noun_question(self.words.clone(), self.settings.clone());
                 self.answer = messages.pop().unwrap();
                 self.messages = messages;
             }
@@ -539,8 +541,8 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::App;
-    use super::Noun;
     use super::Settings;
+    use super::Word;
     use insta::assert_snapshot;
     use ratatui::{Terminal as Rat_Term, backend::TestBackend};
 
@@ -563,13 +565,14 @@ mod tests {
         settings
     }
 
-    fn generate_nouns() -> Vec<Noun> {
+    fn generate_nouns() -> Vec<Word> {
         use super::Gender;
 
         let trans = super::Translations {
             en: vec!["Table".to_string()],
         };
-        let word = Noun {
+        let word = Word {
+            word_type: super::WordType::Noun,
             lemma: "Tisch".to_string(),
             gender: Some(Gender::Masculine),
             frequency: 0.99,
