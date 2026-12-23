@@ -532,7 +532,7 @@ mod tests {
     use super::Noun;
     use super::Settings;
     use insta::assert_snapshot;
-    use ratatui::{Terminal, backend::TestBackend};
+    use ratatui::{Terminal as Rat_Term, backend::TestBackend};
 
     fn generate_settings() -> Settings {
         use super::Case;
@@ -575,11 +575,51 @@ mod tests {
         let nouns = generate_nouns();
 
         let app = App::new(nouns, settings);
-        let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
+        let mut terminal = Rat_Term::new(TestBackend::new(80, 20)).unwrap();
         terminal
             .draw(|frame| app.render(frame))
             // .draw(|frame| frame.render_widget(&app, frame.area()))
             .unwrap();
         assert_snapshot!(terminal.backend());
+    }
+
+    use std::time::Duration;
+    use termlens::{Key, Terminal};
+
+    #[test]
+    fn test_easy_mode() -> termlens::Result<()> {
+        let settings = generate_settings();
+        let nouns = generate_nouns();
+
+        let app = App::new(nouns, settings);
+        let mut terminal = Terminal::builder()
+            .size(80, 24)
+            .env_clear()
+            .timeout(Duration::from_secs(5))
+            .spawn(env!("CARGO_BIN_EXE_german-casing-trainer"))?;
+
+        terminal.wait_until(|screen| screen.contains("Tisch"))?;
+
+        terminal.send(Key::Char('d'))?;
+        terminal.send(Key::Char('e'))?;
+        terminal.send(Key::Char('r'))?;
+        terminal.send(Key::Char(' '))?;
+        terminal.send(Key::Char('T'))?;
+        terminal.send(Key::Char('i'))?;
+        terminal.send(Key::Char('s'))?;
+        terminal.send(Key::Char('c'))?;
+        terminal.send(Key::Char('h'))?;
+        terminal.send(Key::Enter)?;
+        terminal.wait_until(|screen| screen.contains("answer"))?;
+
+        // PTY output is asynchronous. Let the complete render arrive before
+        // snapshotting the whole screen.
+        terminal.wait_idle(Duration::from_millis(50))?;
+        insta::assert_snapshot!(terminal.screen());
+
+        terminal.send(Key::Esc)?;
+        assert!(terminal.wait_exit()?.success());
+
+        Ok(())
     }
 }
