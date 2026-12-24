@@ -337,4 +337,34 @@ mod tests {
         throbber.fail("error");
         // Should not panic
     }
+
+    #[test]
+    fn test_all_frame_constants_are_valid() {
+        // Verify all predefined frame arrays are not empty
+        assert!(!DEFAULT_F.is_empty(), "DEFAULT_F should not be empty");
+        assert!(!CIRCLE_F.is_empty(), "CIRCLE_F should not be empty");
+        assert!(!ROTATE_F.is_empty(), "ROTATE_F should not be empty");
+        assert!(!MOVE_EQ_F.is_empty(), "MOVE_EQ_F should not be empty");
+        assert!(!MOVE_MIN_F.is_empty(), "MOVE_MIN_F should not be empty");
+        assert!(!MOVE_EQ_LONG_F.is_empty(), "MOVE_EQ_LONG_F should not be empty");
+        assert!(!MOVE_MIN_LONG_F.is_empty(), "MOVE_MIN_LONG_F should not be empty");
+    }
+
+    #[test]
+    fn test_throbber_accepts_all_frame_types() {
+        // Test that throbber can be configured with each frame type
+        let frame_sets: &[&[&str]] = &[
+            &DEFAULT_F,
+            &CIRCLE_F,
+            &ROTATE_F,
+            &MOVE_EQ_F,
+            &MOVE_MIN_F,
+        ];
+
+        for frames in frame_sets.iter() {
+            let mut throbber = Throbber::default();
+            throbber.set_frames(frames);
+            // Should not panic
+        }
+    }
 }
