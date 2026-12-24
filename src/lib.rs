@@ -1,7 +1,7 @@
 use color_eyre::Result;
 use crossterm::event::{self, KeyCode, KeyEventKind};
 use inquire::{Confirm, Select};
-use rand::RngExt;
+use rand::{RngExt, SeedableRng};
 use ratatui::layout::{Constraint, Layout, Position};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span, Text as RatatuiText};
@@ -245,7 +245,11 @@ pub struct App {
 }
 
 // TODO: add
-pub fn generate_noun_question(nouns: Vec<Word>, settings: Settings) -> Vec<String> {
+pub fn generate_noun_question(
+    nouns: Vec<Word>,
+    settings: Settings,
+    seed: Option<u64>,
+) -> Vec<String> {
     let mut rng = rand::rng();
     let index = rng.random_range(0..nouns.len());
     let word = &nouns[index];
@@ -272,23 +276,43 @@ pub fn generate_noun_question(nouns: Vec<Word>, settings: Settings) -> Vec<Strin
         }
     }
 
-    let case = match rng.random_range(0..4) {
-        1 => {
-            messages.push("case: accusative".to_string());
-            Case::Accusative
-        }
-        2 => {
-            messages.push("case: dative".to_string());
-            Case::Dative
-        }
-        3 => {
-            messages.push("case: genitive".to_string());
-            Case::Genitive
-        }
-        _ => {
-            messages.push("case: nominative".to_string());
-            Case::Nominative
-        }
+    let case = match seed {
+        Some(seed) => match rand::rngs::StdRng::seed_from_u64(seed).random_range(0..4) {
+            1 => {
+                messages.push("case: accusative".to_string());
+                Case::Accusative
+            }
+            2 => {
+                messages.push("case: dative".to_string());
+                Case::Dative
+            }
+            3 => {
+                messages.push("case: genitive".to_string());
+                Case::Genitive
+            }
+            _ => {
+                messages.push("case: nominative".to_string());
+                Case::Nominative
+            }
+        },
+        None => match rng.random_range(0..4) {
+            1 => {
+                messages.push("case: accusative".to_string());
+                Case::Accusative
+            }
+            2 => {
+                messages.push("case: dative".to_string());
+                Case::Dative
+            }
+            3 => {
+                messages.push("case: genitive".to_string());
+                Case::Genitive
+            }
+            _ => {
+                messages.push("case: nominative".to_string());
+                Case::Nominative
+            }
+        },
     };
 
     messages.push(" ".to_string());
@@ -406,7 +430,7 @@ impl App {
         loop {
             if self.answer.is_empty() {
                 let mut messages =
-                    generate_noun_question(self.words.clone(), self.settings.clone());
+                    generate_noun_question(self.words.clone(), self.settings.clone(), None);
                 self.answer = messages.pop().unwrap();
                 self.messages = messages;
             }
