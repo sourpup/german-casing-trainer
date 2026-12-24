@@ -579,7 +579,18 @@ mod tests {
     }
 
     #[test]
-    fn test_start_app() {
+    fn test_start_app_with_seed() {
+        let settings = generate_settings();
+        let nouns = generate_nouns();
+
+        let app = App::new(nouns, settings, Some(42));
+        let mut terminal = Rat_Term::new(TestBackend::new(80, 20)).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn test_start_app_no_seed() {
         let settings = generate_settings();
         let nouns = generate_nouns();
 
