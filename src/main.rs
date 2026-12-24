@@ -24,5 +24,5 @@ fn main() {
     };
 
     let _ = color_eyre::install();
-    let _ = ratatui::run(|terminal| App::new(nouns, settings).run(terminal));
+    let _ = ratatui::run(|terminal| App::new(nouns, settings, None).run(terminal));
 }

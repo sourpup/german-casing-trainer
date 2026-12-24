@@ -242,6 +242,7 @@ pub struct App {
     pub words: Vec<Word>,
     pub settings: Settings,
     pub answer: String,
+    pub seed: Option<u64>,
 }
 
 // TODO: add
@@ -338,7 +339,7 @@ pub enum InputMode {
 }
 
 impl App {
-    pub const fn new(words: Vec<Word>, settings: Settings) -> Self {
+    pub const fn new(words: Vec<Word>, settings: Settings, seed: Option<u64>) -> Self {
         Self {
             input: String::new(),
             input_mode: InputMode::Question,
@@ -347,6 +348,7 @@ impl App {
             words: words,
             settings: settings,
             answer: String::new(),
+            seed: seed,
         }
     }
 
@@ -434,7 +436,7 @@ impl App {
         loop {
             if self.answer.is_empty() {
                 let mut messages =
-                    generate_noun_question(self.words.clone(), self.settings.clone(), None);
+                    generate_noun_question(self.words.clone(), self.settings.clone(), self.seed);
                 self.answer = messages.pop().unwrap();
                 self.messages = messages;
             }
@@ -581,7 +583,7 @@ mod tests {
         let settings = generate_settings();
         let nouns = generate_nouns();
 
-        let app = App::new(nouns, settings);
+        let app = App::new(nouns, settings, None);
         let mut terminal = Rat_Term::new(TestBackend::new(80, 20)).unwrap();
         terminal.draw(|frame| app.render(frame)).unwrap();
         assert_snapshot!(terminal.backend());
