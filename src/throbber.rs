@@ -1,83 +1,16 @@
-//! [![Crates.io](https://img.shields.io/crates/v/throbber)](https://crates.io/crates/throbber)
-//! [![docs.rs](https://docs.rs/throbber/badge.svg)](https://docs.rs/throbber)
-//! [![GitHub last commit](https://img.shields.io/github/last-commit/Treeniks/throbber)](https://github.com/Treeniks/throbber)
-//! [![License](https://img.shields.io/github/license/Treeniks/throbber)](https://github.com/Treeniks/throbber/blob/master/LICENSE)
+//! Internal throbber animation module for terminal loading indicators.
 //!
-//! This crate serves as an alternative to [loading](https://crates.io/crates/loading). It is used to display a throbber animation in the terminal while other calculations are done in the main program.
+//! This module provides a loading animation used internally by the
+//! application to indicate progress during long-running operations like
+//! parsing the JSON word database.
 //!
-//! ![Throbber Preview](https://user-images.githubusercontent.com/56131826/109326392-68c28b00-7857-11eb-8e8d-dd576c868e7f.gif "Throbber Preview")
+//! **Note:** This is an internal implementation detail and not part of
+//! the public API. It is hidden from generated documentation via
+//! `#[doc(hidden)]` in the parent module.
 //!
-//! # Usage
-//!
-//! Add this to your Cargo.toml:
-//!
-//! ```toml
-//! [dependencies]
-//! throbber = "1.0"
-//! ```
-//!
-//! To display a throbber animation, first create a [`Throbber`] object:
-//!
-//! ```rust
-//! use throbber::Throbber;
-//! let mut throbber = Throbber::default();
-//! ```
-//!
-//! You can also customize certain settings like the displayed animation and the displayed message:
-//!
-//! ```rust
-//! # use throbber::Throbber;
-//! let mut throbber = Throbber::default()
-//!     .message("calculating stuff")
-//!     .frames(&throbber::MOVE_EQ_F); // this crate comes with a few predefined animations
-//!                                    // see the Constants section
-//! ```
-//!
-//! Then you can simply call [`start`] wherever you want to start the animation and a _finish function_ like [`success`] where you want to stop it.
-//!
-//! ```rust
-//! # use throbber::Throbber;
-//! # let mut throbber = Throbber::default();
-//! throbber.start();
-//! // do calculations
-//! throbber.success("calculations successful!");
-//! ```
-//!
-//! After, you can call [`start`] or [`start_with_msg`] again to start the animation again.
-//! Setters are also provided, e.g. [`set_message`] and [`set_frames`]. This also works while an animation is running.
-//!
-//! ## Thread Lifetime
-//!
-//! The Throbber thread gets spawned on the first call to [`start`] or [`start_with_msg`]. After that, the thread only ever gets parked.
-//! If you want to end the thread, you must drop the Throbber object:
-//!
-//! ```rust
-//! # use throbber::Throbber;
-//! # let mut throbber = Throbber::default();
-//! drop(throbber);
-//! ```
-//!
-//! # Examples
-//!
-//! This is the example from the gif above:
-//!
-//! ```rust
-//! ```
-//!
-//! You can also keep track of progress with [`set_message`]:
-//!
-//! ```rust
-//! ```
-//!
-//! [`Throbber`]: Throbber
-//! [`start`]: Throbber::start
-//! [`start_with_msg`]: Throbber::start_with_msg
-//! [`set_message`]: Throbber::set_message
-//! [`set_frames`]: Throbber::set_frames
-//! [`success`]: Throbber::success
+//! Used by: [`parse_json`](crate::parse_json)
 
-#![allow(dead_code)]
-
+#![allow(unused)]
 use std::io::Write;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::{self, JoinHandle};
@@ -108,27 +41,6 @@ pub const MOVE_MIN_LONG_F: [&str; 10] = [
 ///
 /// Note that the Throbber thread gets spawned on the first call to [`start`](Throbber::start) or [`start_with_msg`](Throbber::start_with_msg). After that, the thread only ever gets parked.
 /// If you want to end the thread, you must drop the Throbber object.
-///
-/// # Examples
-///
-/// ```rust
-/// use std::thread;
-/// use std::time::Duration;
-/// use throbber::Throbber;
-///
-/// let mut throbber = Throbber::new(
-///     "calculating stuff",
-///     Duration::from_millis(50),
-///     &throbber::ROTATE_F,
-/// );
-///
-/// throbber.start();
-///
-/// // do stuff
-/// thread::sleep(Duration::from_secs(5));
-///
-/// throbber.success("calculation successful");
-/// ```
 pub struct Throbber {
     anim: Option<ThrobberAnim>,
     message: String,
@@ -371,5 +283,88 @@ fn animation_thread(
         std::io::stdout().flush().unwrap();
         thread::sleep(interval);
         frame = (frame + 1) % frames.len();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_throbber_default_creation() {
+        let throbber = Throbber::default();
+        // Verify default state exists
+        assert!(!DEFAULT_F.is_empty());
+    }
+
+    #[test]
+    fn test_throbber_builder_pattern() {
+        let throbber = Throbber::default()
+            .message("testing")
+            .frames(&CIRCLE_F)
+            .interval(std::time::Duration::from_millis(50));
+
+        // Builder should not panic
+        drop(throbber);
+    }
+
+    #[test]
+    fn test_throbber_lifecycle() {
+        let mut throbber = Throbber::default();
+
+        // Start should not panic
+        throbber.start();
+
+        // Let it run briefly
+        std::thread::sleep(std::time::Duration::from_millis(10));
+
+        // Finish should not panic
+        throbber.finish();
+    }
+
+    #[test]
+    fn test_throbber_success_message() {
+        let mut throbber = Throbber::default();
+        throbber.start();
+        throbber.success("done");
+        // Should not panic
+    }
+
+    #[test]
+    fn test_throbber_fail_message() {
+        let mut throbber = Throbber::default();
+        throbber.start();
+        throbber.fail("error");
+        // Should not panic
+    }
+
+    #[test]
+    fn test_all_frame_constants_are_valid() {
+        // Verify all predefined frame arrays are not empty
+        assert!(!DEFAULT_F.is_empty(), "DEFAULT_F should not be empty");
+        assert!(!CIRCLE_F.is_empty(), "CIRCLE_F should not be empty");
+        assert!(!ROTATE_F.is_empty(), "ROTATE_F should not be empty");
+        assert!(!MOVE_EQ_F.is_empty(), "MOVE_EQ_F should not be empty");
+        assert!(!MOVE_MIN_F.is_empty(), "MOVE_MIN_F should not be empty");
+        assert!(!MOVE_EQ_LONG_F.is_empty(), "MOVE_EQ_LONG_F should not be empty");
+        assert!(!MOVE_MIN_LONG_F.is_empty(), "MOVE_MIN_LONG_F should not be empty");
+    }
+
+    #[test]
+    fn test_throbber_accepts_all_frame_types() {
+        // Test that throbber can be configured with each frame type
+        let frame_sets: &[&[&str]] = &[
+            &DEFAULT_F,
+            &CIRCLE_F,
+            &ROTATE_F,
+            &MOVE_EQ_F,
+            &MOVE_MIN_F,
+        ];
+
+        for frames in frame_sets.iter() {
+            let mut throbber = Throbber::default();
+            throbber.set_frames(frames);
+            // Should not panic
+        }
     }
 }
