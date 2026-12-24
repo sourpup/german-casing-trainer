@@ -555,9 +555,22 @@ mod tests {
 
         let app = App::new(nouns, settings);
         let mut terminal = Rat_Term::new(TestBackend::new(80, 20)).unwrap();
-        terminal
-            .draw(|frame| app.render(frame))
-            .unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
         assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn test_throbber_integration_with_parse_pattern() {
+        use super::throbber::Throbber;
+
+        // Simulate the pattern used in parse_json function
+        let mut throbber = Throbber::default()
+            .message("parsing word database...")
+            .interval(std::time::Duration::from_millis(100));
+
+        throbber.start();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+
+        throbber.success("database loaded");
     }
 }
