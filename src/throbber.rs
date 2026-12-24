@@ -285,3 +285,56 @@ fn animation_thread(
         frame = (frame + 1) % frames.len();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_throbber_default_creation() {
+        let throbber = Throbber::default();
+        // Verify default state exists
+        assert!(!DEFAULT_F.is_empty());
+    }
+
+    #[test]
+    fn test_throbber_builder_pattern() {
+        let throbber = Throbber::default()
+            .message("testing")
+            .frames(&CIRCLE_F)
+            .interval(std::time::Duration::from_millis(50));
+
+        // Builder should not panic
+        drop(throbber);
+    }
+
+    #[test]
+    fn test_throbber_lifecycle() {
+        let mut throbber = Throbber::default();
+
+        // Start should not panic
+        throbber.start();
+
+        // Let it run briefly
+        std::thread::sleep(std::time::Duration::from_millis(10));
+
+        // Finish should not panic
+        throbber.finish();
+    }
+
+    #[test]
+    fn test_throbber_success_message() {
+        let mut throbber = Throbber::default();
+        throbber.start();
+        throbber.success("done");
+        // Should not panic
+    }
+
+    #[test]
+    fn test_throbber_fail_message() {
+        let mut throbber = Throbber::default();
+        throbber.start();
+        throbber.fail("error");
+        // Should not panic
+    }
+}
