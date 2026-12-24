@@ -251,7 +251,11 @@ pub fn generate_noun_question(
     seed: Option<u64>,
 ) -> Vec<String> {
     let mut rng = rand::rng();
-    let index = rng.random_range(0..nouns.len());
+    let index = match seed.clone() {
+        Some(seed) => rand::rngs::StdRng::seed_from_u64(seed).random_range(0..nouns.len()),
+        None => rng.random_range(0..nouns.len()),
+    };
+    // let index = rng.random_range(0..nouns.len());
     let word = &nouns[index];
 
     let mut new_string = "given the word '".to_string();
