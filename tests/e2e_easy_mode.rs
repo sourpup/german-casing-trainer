@@ -51,6 +51,22 @@ fn easy_mode_input() -> termlens::Result<()> {
     );
     insta::assert_snapshot!(terminal.screen());
 
+    terminal.send(Key::Enter)?;
+    terminal.wait_idle(Duration::from_secs(2))?;
+    for c in "lol".chars() {
+        terminal.send(Key::Char(c))?;
+    }
+    terminal.send(Key::Enter)?;
+    terminal.wait_until(|screen| screen.contains("answer"))?;
+
+    terminal.wait_idle(Duration::from_millis(50))?;
+    let screen = terminal.screen();
+    assert!(
+        screen.contains("incorrect"),
+        "expected an incorrect-answer verdict, screen was:\n{screen}"
+    );
+    insta::assert_snapshot!(terminal.screen());
+
     terminal.send(Key::Esc)?;
     assert!(
         terminal.wait_exit()?.success(),
