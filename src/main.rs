@@ -23,6 +23,11 @@ fn main() {
         Err(e) => panic!("error while removing non-nouns: {e}"),
     };
 
+    let seed = match std::env::var("WORD_SEED") {
+        Ok(seed) => Some(seed.parse::<u64>().expect("WORD_SEED must be a u64")),
+        Err(_) => None,
+    };
+
     let _ = color_eyre::install();
-    let _ = ratatui::run(|terminal| App::new(nouns, settings, None).run(terminal));
+    let _ = ratatui::run(|terminal| App::new(nouns, settings, seed).run(terminal));
 }
