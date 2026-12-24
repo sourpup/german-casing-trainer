@@ -1,0 +1,29 @@
+---
+source: tests/e2e_easy_mode.rs
+expression: terminal.screen()
+---
+size: 80x24  cursor: hidden
+Press Enter to continue, Esc to quit.
+┌Messages──────────────────────────────────────────────────────────────────────┐
+│given the word 'Gymnasium', with definitions and info:                        │
+│- grammar school                                                              │
+│- high school                                                                 │
+│                                                                              │
+│gender: neuter                                                                │
+│case: accusative                                                              │
+│                                                                              │
+│what is the definite article + word?                                          │
+│‾‾‾‾‾‾‾‾‾‾‾‾                                                                  │
+│                                                                              │
+│                                                                              │
+│correct answer!                                                               │
+│your answer: das Gymnasium                                                    │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+┌Input─────────────────────────────────────────────────────────────────────────┐
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
