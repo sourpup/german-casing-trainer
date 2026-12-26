@@ -2,10 +2,10 @@ use color_eyre::Result;
 use crossterm::event::{self, KeyCode, KeyEventKind};
 use inquire::{Confirm, Select};
 use rand::{RngExt, SeedableRng};
-use ratatui::layout::{Constraint, Layout, Position};
+use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span, Text as RatatuiText};
-use ratatui::widgets::{Block, List, ListItem, Paragraph};
+use ratatui::widgets::{Block, Clear, List, ListItem, Paragraph};
 use ratatui::{DefaultTerminal, Frame};
 use serde::{Deserialize, Serialize};
 use serde_json::from_reader;
@@ -138,6 +138,52 @@ fn settings_select() -> Result<Settings, serde_json::Error> {
     Ok(settings)
 }
 
+pub enum PopupStep {
+    ResumeSession,
+    PracticeType,
+    Tenses,
+    Genders,
+    Difficulty,
+}
+
+pub struct SettingsPopup {
+    pub step: PopupStep,
+    pub cursor: usize,
+}
+
+impl SettingsPopup {
+    fn new() -> Self {
+        Self {
+            step: PopupStep::ResumeSession,
+            cursor: 0,
+        }
+    }
+
+    /// Options for the current step; placeholder until commit 5.
+    fn options(&self) -> Vec<&'static str> {
+        match self.step {
+            PopupStep::ResumeSession => vec!["yes", "no"],
+            PopupStep::PracticeType => vec![
+                "casing trainer",
+                "verb conjugation",
+                "sentence formation",
+            ],
+            PopupStep::Tenses | PopupStep::Genders | PopupStep::Difficulty => vec!["todo"],
+        }
+    }
+
+    /// Question shown for the current step; placeholder until commit 5.
+    fn question(&self) -> &'static str {
+        match self.step {
+            PopupStep::ResumeSession => "Resume previous session?",
+            PopupStep::PracticeType => "What would you like to practice?",
+            PopupStep::Tenses => "Which tenses?",
+            PopupStep::Genders => "Which genders?",
+            PopupStep::Difficulty => "Select difficulty",
+        }
+    }
+}
+
 #[allow(dead_code)]
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
 pub enum Gender {
@@ -243,6 +289,7 @@ pub struct App {
     pub settings: Settings,
     pub answer: String,
     pub seed: Option<u64>,
+    pub popup: Option<SettingsPopup>,
 }
 
 // TODO: add
@@ -349,6 +396,7 @@ impl App {
             settings: settings,
             answer: String::new(),
             seed: seed,
+            popup: None,
         }
     }
 
@@ -432,6 +480,20 @@ impl App {
         self.input_mode = InputMode::Answer;
     }
 
+    fn handle_popup_key(&mut self, code: KeyCode) {
+        let Some(popup) = self.popup.as_mut() else {
+            return;
+        };
+        let count = popup.options().len();
+        match code {
+            KeyCode::Up => popup.cursor = popup.cursor.saturating_sub(1),
+            KeyCode::Down => popup.cursor = (popup.cursor + 1).min(count.saturating_sub(1)),
+            KeyCode::Enter => { /* commit step — lands in commits 3/5 */ }
+            KeyCode::Esc => self.popup = None,
+            _ => {}
+        }
+    }
+
     pub fn run(mut self, terminal: &mut DefaultTerminal) -> Result<()> {
         loop {
             if self.answer.is_empty() {
@@ -444,6 +506,12 @@ impl App {
             terminal.draw(|frame| self.render(frame))?;
 
             if let Some(key) = event::read()?.as_key_press_event() {
+                if self.popup.is_some() {
+                    if key.kind == KeyEventKind::Press {
+                        self.handle_popup_key(key.code);
+                    }
+                    continue;
+                }
                 match self.input_mode {
                     InputMode::Answer => match key.code {
                         KeyCode::Enter => {
@@ -457,6 +525,7 @@ impl App {
                     },
                     InputMode::Question if key.kind == KeyEventKind::Press => match key.code {
                         KeyCode::Enter => self.submit_message(),
+                        KeyCode::Char('/') => self.popup = Some(SettingsPopup::new()),
                         KeyCode::Char(to_insert) => self.enter_char(to_insert),
                         KeyCode::Backspace => self.delete_char(),
                         KeyCode::Left => self.move_cursor_left(),
@@ -531,13 +600,68 @@ impl App {
             .collect();
         let messages = List::new(messages).block(Block::bordered().title("Messages"));
         frame.render_widget(messages, messages_area);
+
+        if let Some(popup) = &self.popup {
+            let area = centered_rect(frame.area(), 50, 60);
+            frame.render_widget(Clear, area); // wipe what's behind the popup
+            let outer = Block::bordered().title("Settings Selection");
+            let inner = outer.inner(area);
+            frame.render_widget(outer, area);
+            // help on top, then the question and the options — each in its own
+            // border; the options area gets the larger share
+            let [help_area, question_area, options_area] = Layout::vertical([
+                Constraint::Length(3), // two key hints + a blank separator
+                Constraint::Length(3), // the question, bordered
+                Constraint::Min(0),    // the options, bordered
+            ])
+            .areas(inner);
+            frame.render_widget(
+                Paragraph::new(RatatuiText::from(vec![
+                    Line::from("(Esc) quit | (Enter) select"),
+                    Line::from("(↑) move up | (↓) move down"),
+                    Line::from(""),
+                ])),
+                help_area,
+            );
+            frame.render_widget(
+                Paragraph::new(popup.question()).block(Block::bordered()),
+                question_area,
+            );
+            let items = popup
+                .options()
+                .iter()
+                .enumerate()
+                .map(|(i, o)| {
+                    let marker = if i == popup.cursor { "> " } else { "  " };
+                    ListItem::new(format!("{marker}{o}"))
+                })
+                .collect::<Vec<_>>();
+            frame.render_widget(List::new(items).block(Block::bordered()), options_area);
+        }
     }
+}
+
+fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {
+    let [_, mid, _] = Layout::horizontal([
+        Constraint::Fill(1),
+        Constraint::Percentage(width),
+        Constraint::Fill(1),
+    ])
+    .areas(area);
+    let [_, mid, _] = Layout::vertical([
+        Constraint::Fill(1),
+        Constraint::Percentage(height),
+        Constraint::Fill(1),
+    ])
+    .areas(mid);
+    mid
 }
 
 #[cfg(test)]
 mod tests {
     use super::App;
     use super::Settings;
+    use super::SettingsPopup;
     use super::Word;
     use insta::assert_snapshot;
     use ratatui::{Terminal as Rat_Term, backend::TestBackend};
@@ -595,6 +719,18 @@ mod tests {
         let nouns = generate_nouns();
 
         let app = App::new(nouns, settings, None);
+        let mut terminal = Rat_Term::new(TestBackend::new(80, 20)).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn test_settings_popup() {
+        let settings = generate_settings();
+        let nouns = generate_nouns();
+
+        let mut app = App::new(nouns, settings, Some(42));
+        app.popup = Some(SettingsPopup::new());
         let mut terminal = Rat_Term::new(TestBackend::new(80, 20)).unwrap();
         terminal.draw(|frame| app.render(frame)).unwrap();
         assert_snapshot!(terminal.backend());
