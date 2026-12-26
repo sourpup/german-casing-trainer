@@ -6,8 +6,9 @@ size: 80x24  cursor: hidden
 Press Enter to continue, Esc to quit.
 ┌Messages──────────────────────────────────────────────────────────────────────┐
 │given the word 'Gymnasium', with definitions and info:                        │
-│- grammar school                                                              │
-│- high school                                                                 │
+│- grammar school [Br.]                                                        │
+│- secondary school <ISCED level 3>                                            │
+│- academic high school                                                        │
 │                                                                              │
 │gender: neuter                                                                │
 │case: accusative                                                              │
@@ -19,7 +20,6 @@ Press Enter to continue, Esc to quit.
 │incorrect                                                                     │
 │correct answer: das Gymnasium                                                 │
 │your answer: lol                                                              │
-│                                                                              │
 │                                                                              │
 │                                                                              │
 │                                                                              │
