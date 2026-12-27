@@ -1,5 +1,5 @@
 use color_eyre::Result;
-use crossterm::event::{self, KeyCode, KeyEventKind};
+use crossterm::event::{self, KeyCode, KeyEvent};
 use rand::{RngExt, SeedableRng};
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
@@ -429,6 +429,40 @@ pub enum InputMode {
     Answer,
 }
 
+/// A key press in terms the app cares about, so neither the event loop nor the
+/// UI names a terminal crate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Input {
+    Char(char),
+    Enter,
+    Esc,
+    Backspace,
+    Left,
+    Right,
+    Up,
+    Down,
+    Space,
+    Ignore,
+}
+
+/// Native keys only; the browser binary maps its own key codes instead.
+impl From<KeyEvent> for Input {
+    fn from(key: KeyEvent) -> Self {
+        match key.code {
+            KeyCode::Char(' ') => Self::Space,
+            KeyCode::Char(c) => Self::Char(c),
+            KeyCode::Enter => Self::Enter,
+            KeyCode::Esc => Self::Esc,
+            KeyCode::Backspace => Self::Backspace,
+            KeyCode::Left => Self::Left,
+            KeyCode::Right => Self::Right,
+            KeyCode::Up => Self::Up,
+            KeyCode::Down => Self::Down,
+            _ => Self::Ignore,
+        }
+    }
+}
+
 impl App {
     pub fn new(words: Vec<Word>, settings: Settings, seed: Option<u64>) -> Self {
         let all_words = words;
@@ -548,16 +582,25 @@ impl App {
         self.messages = messages;
     }
 
-    fn handle_popup_key(&mut self, code: KeyCode) {
+    /// The "no question while the popup is up" invariant, shared by both loops:
+    /// the popup would otherwise open over the first question, and the settings
+    /// it collects are the ones that question should be generated from.
+    pub fn ensure_question(&mut self) {
+        if self.answer.is_empty() && self.popup.is_none() {
+            self.next_question();
+        }
+    }
+
+    fn handle_popup_input(&mut self, input: Input) {
         // taken out of self so the completion path can borrow self mutably
         let Some(mut popup) = self.popup.take() else {
             return;
         };
         let count = popup.options().len();
-        match code {
-            KeyCode::Up => popup.cursor = popup.cursor.saturating_sub(1),
-            KeyCode::Down => popup.cursor = (popup.cursor + 1).min(count.saturating_sub(1)),
-            KeyCode::Enter => {
+        match input {
+            Input::Up => popup.cursor = popup.cursor.saturating_sub(1),
+            Input::Down => popup.cursor = (popup.cursor + 1).min(count.saturating_sub(1)),
+            Input::Enter => {
                 if let Some(settings) = popup.confirm() {
                     self.popup = None;
                     if let Err(e) = save_settings(&settings) {
@@ -567,56 +610,54 @@ impl App {
                     return;
                 }
             }
-            KeyCode::Esc => return,
-            KeyCode::Char(' ') => popup.toggle(),
+            Input::Esc => return,
+            Input::Space => popup.toggle(),
             _ => {}
         }
         self.popup = Some(popup);
     }
 
+    /// The single input entry point for both loops. Returns whether to keep
+    /// running: `false` is `Esc` outside the popup, which ends the session.
+    pub fn handle_input(&mut self, input: Input) -> bool {
+        if self.popup.is_some() {
+            self.handle_popup_input(input);
+            return true;
+        }
+        match self.input_mode {
+            InputMode::Answer => match input {
+                Input::Enter => {
+                    self.answer = String::new();
+                    self.input_mode = InputMode::Question;
+                }
+                Input::Esc => return false,
+                _ => {}
+            },
+            InputMode::Question => match input {
+                Input::Enter => self.submit_message(),
+                Input::Char('/') => {
+                    self.popup = Some(SettingsPopup::new(load_saved_settings()));
+                }
+                Input::Char(c) => self.enter_char(c),
+                Input::Space => self.enter_char(' '),
+                Input::Backspace => self.delete_char(),
+                Input::Left => self.move_cursor_left(),
+                Input::Right => self.move_cursor_right(),
+                Input::Esc => return false,
+                _ => {}
+            },
+        }
+        true
+    }
+
+    /// Native loop, unchanged in behaviour: blocking read, then the shared step.
     pub fn run(mut self, terminal: &mut DefaultTerminal) -> Result<()> {
         loop {
-            // no question while the settings popup is up: it opens over the
-            // first question otherwise, and the settings it collects are the
-            // ones the question should be generated from
-            if self.answer.is_empty() && self.popup.is_none() {
-                self.next_question();
-            }
-
+            self.ensure_question();
             terminal.draw(|frame| self.render(frame))?;
-
-            if let Some(key) = event::read()?.as_key_press_event() {
-                if self.popup.is_some() {
-                    if key.kind == KeyEventKind::Press {
-                        self.handle_popup_key(key.code);
-                    }
-                    continue;
-                }
-                match self.input_mode {
-                    InputMode::Answer => match key.code {
-                        KeyCode::Enter => {
-                            self.answer = String::new();
-                            self.input_mode = InputMode::Question;
-                        }
-                        KeyCode::Esc => {
-                            return Ok(());
-                        }
-                        _ => {}
-                    },
-                    InputMode::Question if key.kind == KeyEventKind::Press => match key.code {
-                        KeyCode::Enter => self.submit_message(),
-                        KeyCode::Char('/') => {
-                            self.popup = Some(SettingsPopup::new(load_saved_settings()));
-                        }
-                        KeyCode::Char(to_insert) => self.enter_char(to_insert),
-                        KeyCode::Backspace => self.delete_char(),
-                        KeyCode::Left => self.move_cursor_left(),
-                        KeyCode::Right => self.move_cursor_right(),
-                        KeyCode::Esc => return Ok(()),
-                        _ => {}
-                    },
-                    InputMode::Question => {}
-                }
+            let key = event::read()?.as_key_press_event();
+            if key.is_some_and(|key| !self.handle_input(key.into())) {
+                return Ok(());
             }
         }
     }
@@ -742,6 +783,7 @@ fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::App;
+    use super::Input;
     use super::PopupStep;
     use super::Settings;
     use super::SettingsPopup;
@@ -909,12 +951,40 @@ mod tests {
         }
     }
 
+    /// `handle_input` is the one entry point both loops use: `/` opens the
+    /// popup, the arrows walk it, `Enter` selects, and `Esc` outside the popup
+    /// ends the session.
+    #[test]
+    fn test_handle_input_drives_the_popup() {
+        let _settings = SettingsFile::new();
+
+        let mut app = App::new(generate_nouns(), generate_settings(), Some(42));
+        assert!(app.handle_input(Input::Char('/')));
+        assert_eq!(app.popup.as_ref().unwrap().step, PopupStep::PracticeType);
+
+        // "verb conjugation" is the second option
+        app.handle_input(Input::Down);
+        assert_eq!(app.popup.as_ref().unwrap().cursor, 1);
+        app.handle_input(Input::Up);
+        assert_eq!(app.popup.as_ref().unwrap().cursor, 0);
+
+        // casing trainer: practice type, then genders, then difficulty
+        app.handle_input(Input::Enter);
+        assert_eq!(app.popup.as_ref().unwrap().step, PopupStep::Genders);
+        app.handle_input(Input::Enter);
+        assert_eq!(app.popup.as_ref().unwrap().step, PopupStep::Difficulty);
+        app.handle_input(Input::Enter);
+        assert!(app.popup.is_none());
+        assert_eq!(app.settings.practice, super::PracticeType::Casing);
+
+        assert!(!app.handle_input(Input::Esc), "Esc should end the run");
+    }
+
     /// The difficulty step is the last one: it records its choice, applies it
     /// and closes the flow.
     #[test]
     fn test_popup_difficulty_step_records_choice() {
         use super::Difficulty;
-        use crossterm::event::KeyCode;
 
         let _settings = SettingsFile::new();
 
@@ -922,13 +992,13 @@ mod tests {
         app.popup = Some(SettingsPopup::new(None));
 
         // past the practice type and the gender step
-        app.handle_popup_key(KeyCode::Enter);
-        app.handle_popup_key(KeyCode::Enter);
+        app.handle_input(Input::Enter);
+        app.handle_input(Input::Enter);
         assert_eq!(app.popup.as_ref().unwrap().step, PopupStep::Difficulty);
 
         // "medium" is the second option
-        app.handle_popup_key(KeyCode::Down);
-        app.handle_popup_key(KeyCode::Enter);
+        app.handle_input(Input::Down);
+        app.handle_input(Input::Enter);
 
         assert_eq!(app.settings.difficulty, Difficulty::Medium);
         assert!(app.popup.is_none());
@@ -942,26 +1012,25 @@ mod tests {
     #[test]
     fn test_popup_gender_multiselect() {
         use super::Gender;
-        use crossterm::event::KeyCode;
 
         let _settings = SettingsFile::new();
 
         let mut app = App::new(generate_nouns(), generate_settings(), Some(42));
         app.popup = Some(SettingsPopup::new(None));
         // past the practice type
-        app.handle_popup_key(KeyCode::Enter);
+        app.handle_input(Input::Enter);
         assert_eq!(app.popup.as_ref().unwrap().step, PopupStep::Genders);
 
         // masculine off, then feminine: only neuter is left
-        app.handle_popup_key(KeyCode::Char(' '));
-        app.handle_popup_key(KeyCode::Down);
-        app.handle_popup_key(KeyCode::Char(' '));
+        app.handle_input(Input::Space);
+        app.handle_input(Input::Down);
+        app.handle_input(Input::Space);
         // and the last one cannot be removed
-        app.handle_popup_key(KeyCode::Down);
-        app.handle_popup_key(KeyCode::Char(' '));
+        app.handle_input(Input::Down);
+        app.handle_input(Input::Space);
 
         for _ in 0..2 {
-            app.handle_popup_key(KeyCode::Enter);
+            app.handle_input(Input::Enter);
         }
 
         assert_eq!(app.settings.genders, vec![Gender::Neuter]);
@@ -973,12 +1042,10 @@ mod tests {
     /// The gender step shows what is selected, not only where the cursor is.
     #[test]
     fn test_settings_popup_genders() {
-        use crossterm::event::KeyCode;
-
         let mut app = App::new(generate_nouns(), generate_settings(), Some(42));
         app.popup = Some(SettingsPopup::new(None));
-        app.handle_popup_key(KeyCode::Enter);
-        app.handle_popup_key(KeyCode::Char(' '));
+        app.handle_input(Input::Enter);
+        app.handle_input(Input::Space);
 
         let mut terminal = Rat_Term::new(TestBackend::new(80, 20)).unwrap();
         terminal.draw(|frame| app.render(frame)).unwrap();
@@ -990,7 +1057,6 @@ mod tests {
     #[test]
     fn test_popup_practice_type_menu_records_choice() {
         use super::PracticeType;
-        use crossterm::event::KeyCode;
 
         let _settings = SettingsFile::new();
 
@@ -998,11 +1064,11 @@ mod tests {
         app.popup = Some(SettingsPopup::new(None));
 
         // "verb conjugation" is the second option
-        app.handle_popup_key(KeyCode::Down);
+        app.handle_input(Input::Down);
         assert_eq!(app.popup.as_ref().unwrap().cursor, 1);
 
         for _ in 0..3 {
-            app.handle_popup_key(KeyCode::Enter);
+            app.handle_input(Input::Enter);
         }
 
         assert_eq!(app.settings.practice, PracticeType::Conjugation);
@@ -1012,7 +1078,6 @@ mod tests {
     fn test_popup_applies_settings_on_completion() {
         use super::Difficulty;
         use super::Gender;
-        use crossterm::event::KeyCode;
 
         let _settings = SettingsFile::new();
 
@@ -1028,7 +1093,7 @@ mod tests {
         app.popup = Some(SettingsPopup::new(None));
         // step through the questions to the end
         for _ in 0..3 {
-            app.handle_popup_key(KeyCode::Enter);
+            app.handle_input(Input::Enter);
         }
         assert!(app.popup.is_none());
         assert_eq!(app.settings.genders, Settings::default().genders);
@@ -1041,7 +1106,6 @@ mod tests {
     fn test_popup_resume_yes_loads_saved_settings() {
         use super::Difficulty;
         use super::Gender;
-        use crossterm::event::KeyCode;
 
         let _settings = SettingsFile::new();
 
@@ -1052,7 +1116,7 @@ mod tests {
         app.popup = Some(SettingsPopup::new(load_saved_settings()));
 
         // "yes" is already highlighted: it applies and closes at once
-        app.handle_popup_key(KeyCode::Enter);
+        app.handle_input(Input::Enter);
 
         assert!(app.popup.is_none());
         assert_eq!(app.settings.practice, super::PracticeType::Sentence);
@@ -1079,8 +1143,6 @@ mod tests {
 
     #[test]
     fn test_save_failure_reaches_the_messages() {
-        use crossterm::event::KeyCode;
-
         // a directory cannot be overwritten, so the save has to fail
         let _settings = SettingsFile::new();
         std::fs::create_dir("settings.json").unwrap();
@@ -1088,7 +1150,7 @@ mod tests {
         let mut app = App::new(generate_nouns(), generate_settings(), Some(42));
         app.popup = Some(SettingsPopup::new(None));
         for _ in 0..3 {
-            app.handle_popup_key(KeyCode::Enter);
+            app.handle_input(Input::Enter);
         }
 
         app.next_question();
