@@ -153,6 +153,20 @@ pub enum PopupStep {
     Difficulty,
 }
 
+/// Practice types in menu order: the label shown, and what picking it sets.
+const PRACTICE_TYPES: &[(&str, PracticeType)] = &[
+    ("casing trainer", PracticeType::Casing),
+    ("verb conjugation", PracticeType::Conjugation),
+    ("sentence formation", PracticeType::Sentence),
+];
+
+/// Genders in menu order, same shape as [`PRACTICE_TYPES`].
+const GENDERS: &[(&str, Gender)] = &[
+    ("masculine", Gender::Masculine),
+    ("feminine", Gender::Feminine),
+    ("neuter", Gender::Neuter),
+];
+
 pub struct SettingsPopup {
     pub step: PopupStep,
     pub cursor: usize,
@@ -160,11 +174,37 @@ pub struct SettingsPopup {
     /// presence is what puts the flow on the resume step.
     saved: Option<Settings>,
     /// Choices made so far. Unset fields keep their defaults until the
-    /// matching menu step lands (commits 5b-5e).
+    /// matching menu step lands (commits 5c-5e).
     pending: Settings,
 }
 
 impl SettingsPopup {
+    /// Toggle the multiselect option under the cursor. At least one gender
+    /// stays selected: an empty list would leave nothing to ask about.
+    fn toggle(&mut self) {
+        if self.step != PopupStep::Genders {
+            return;
+        }
+        let gender = GENDERS[self.cursor].1.clone();
+        match self.pending.genders.iter().position(|g| *g == gender) {
+            Some(position) => {
+                if self.pending.genders.len() > 1 {
+                    self.pending.genders.remove(position);
+                }
+            }
+            None => self.pending.genders.push(gender),
+        }
+    }
+
+    /// `[x] ` or `[ ] ` for the multiselect options, nothing on the steps that
+    /// pick a single one.
+    fn selection(&self, index: usize) -> &'static str {
+        match self.step {
+            PopupStep::Genders if self.pending.genders.contains(&GENDERS[index].1) => "[x] ",
+            PopupStep::Genders => "[ ] ",
+            _ => "",
+        }
+    }
     /// `saved` are the settings from `settings.json`, if any. They decide both
     /// the first step and what `yes` on it applies.
     fn new(saved: Option<Settings>) -> Self {
@@ -192,31 +232,40 @@ impl SettingsPopup {
             return self.saved.clone();
         }
 
-        self.cursor = 0;
         match self.step {
             PopupStep::ResumeSession => self.step = PopupStep::PracticeType,
-            PopupStep::PracticeType => self.step = PopupStep::Tenses,
+            PopupStep::PracticeType => {
+                self.pending.practice = PRACTICE_TYPES[self.cursor].1.clone();
+                // the casing trainer conjugates nothing
+                self.step = match self.pending.practice {
+                    PracticeType::Casing => PopupStep::Genders,
+                    _ => PopupStep::Tenses,
+                };
+            }
+            // verb conjugation genders no words
+            PopupStep::Tenses if self.pending.practice == PracticeType::Conjugation => {
+                self.step = PopupStep::Difficulty;
+            }
             PopupStep::Tenses => self.step = PopupStep::Genders,
             PopupStep::Genders => self.step = PopupStep::Difficulty,
             PopupStep::Difficulty => return Some(self.pending.clone()),
         }
+        self.cursor = 0;
         None
     }
 
-    /// Options for the current step; placeholder until commit 5.
+    /// Options for the current step; todo until commits 5c-5e.
     fn options(&self) -> Vec<&'static str> {
         match self.step {
             PopupStep::ResumeSession => vec!["yes", "no"],
-            PopupStep::PracticeType => vec![
-                "casing trainer",
-                "verb conjugation",
-                "sentence formation",
-            ],
-            PopupStep::Tenses | PopupStep::Genders | PopupStep::Difficulty => vec!["todo"],
+            PopupStep::PracticeType => PRACTICE_TYPES.iter().map(|(label, _)| *label).collect(),
+            PopupStep::Tenses => vec!["todo"],
+            PopupStep::Genders => GENDERS.iter().map(|(label, _)| *label).collect(),
+            PopupStep::Difficulty => vec!["todo"],
         }
     }
 
-    /// Question shown for the current step; placeholder until commit 5.
+    /// Question shown for the current step.
     fn question(&self) -> &'static str {
         match self.step {
             PopupStep::ResumeSession => "Resume previous session?",
@@ -577,6 +626,7 @@ impl App {
                 }
             }
             KeyCode::Esc => return,
+            KeyCode::Char(' ') => popup.toggle(),
             _ => {}
         }
         self.popup = Some(popup);
@@ -697,7 +747,7 @@ impl App {
             // help on top, then the question and the options — each in its own
             // border; the options area gets the larger share
             let [help_area, question_area, options_area] = Layout::vertical([
-                Constraint::Length(3), // two key hints + a blank separator
+                Constraint::Length(3), // one line per key hint
                 Constraint::Length(3), // the question, bordered
                 Constraint::Min(0),    // the options, bordered
             ])
@@ -706,7 +756,7 @@ impl App {
                 Paragraph::new(RatatuiText::from(vec![
                     Line::from("(Esc) quit | (Enter) select"),
                     Line::from("(↑) move up | (↓) move down"),
-                    Line::from(""),
+                    Line::from("(Space) toggle"),
                 ])),
                 help_area,
             );
@@ -720,7 +770,7 @@ impl App {
                 .enumerate()
                 .map(|(i, o)| {
                     let marker = if i == popup.cursor { "> " } else { "  " };
-                    ListItem::new(format!("{marker}{o}"))
+                    ListItem::new(format!("{marker}{}{o}", popup.selection(i)))
                 })
                 .collect::<Vec<_>>();
             frame.render_widget(List::new(items).block(Block::bordered()), options_area);
@@ -888,6 +938,103 @@ mod tests {
         );
     }
 
+    /// Each practice type is only asked the steps it can use: the casing
+    /// trainer conjugates nothing, verb conjugation genders no words.
+    #[test]
+    fn test_popup_asks_only_the_steps_that_apply() {
+        // practice type option, then the steps it walks
+        let flows: [(usize, &[PopupStep]); 3] = [
+            (0, &[PopupStep::Genders, PopupStep::Difficulty]),
+            (1, &[PopupStep::Tenses, PopupStep::Difficulty]),
+            (
+                2,
+                &[PopupStep::Tenses, PopupStep::Genders, PopupStep::Difficulty],
+            ),
+        ];
+
+        for (option, steps) in flows {
+            let mut popup = SettingsPopup::new(None);
+            popup.cursor = option;
+
+            for step in steps {
+                popup.confirm();
+                assert_eq!(popup.step, *step, "practice type option {option}");
+            }
+            assert!(popup.confirm().is_some(), "option {option} should end");
+        }
+    }
+
+    /// The gender step toggles selections rather than picking one, and never
+    /// lets the list run empty.
+    #[test]
+    fn test_popup_gender_multiselect() {
+        use super::Gender;
+        use crossterm::event::KeyCode;
+
+        let _settings = SettingsFile::new();
+
+        let mut app = App::new(generate_nouns(), generate_settings(), Some(42));
+        app.popup = Some(SettingsPopup::new(None));
+        // past the practice type
+        app.handle_popup_key(KeyCode::Enter);
+        assert_eq!(app.popup.as_ref().unwrap().step, PopupStep::Genders);
+
+        // masculine off, then feminine: only neuter is left
+        app.handle_popup_key(KeyCode::Char(' '));
+        app.handle_popup_key(KeyCode::Down);
+        app.handle_popup_key(KeyCode::Char(' '));
+        // and the last one cannot be removed
+        app.handle_popup_key(KeyCode::Down);
+        app.handle_popup_key(KeyCode::Char(' '));
+
+        for _ in 0..2 {
+            app.handle_popup_key(KeyCode::Enter);
+        }
+
+        assert_eq!(app.settings.genders, vec![Gender::Neuter]);
+        // easy keeps Tier above the threshold; Atom is too rare
+        let lemmas: Vec<&str> = app.words.iter().map(|w| w.lemma.as_str()).collect();
+        assert_eq!(lemmas, vec!["Tier"]);
+    }
+
+    /// The gender step shows what is selected, not only where the cursor is.
+    #[test]
+    fn test_settings_popup_genders() {
+        use crossterm::event::KeyCode;
+
+        let mut app = App::new(generate_nouns(), generate_settings(), Some(42));
+        app.popup = Some(SettingsPopup::new(None));
+        app.handle_popup_key(KeyCode::Enter);
+        app.handle_popup_key(KeyCode::Char(' '));
+
+        let mut terminal = Rat_Term::new(TestBackend::new(80, 20)).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        assert_snapshot!(terminal.backend());
+    }
+
+    /// The practice type menu records its choice rather than leaving the
+    /// default in place.
+    #[test]
+    fn test_popup_practice_type_menu_records_choice() {
+        use super::PracticeType;
+        use crossterm::event::KeyCode;
+
+        let _settings = SettingsFile::new();
+
+        let mut app = App::new(generate_nouns(), generate_settings(), Some(42));
+        app.popup = Some(SettingsPopup::new(None));
+
+        // "verb conjugation" is the second option
+        app.handle_popup_key(KeyCode::Down);
+        assert_eq!(app.popup.as_ref().unwrap().cursor, 1);
+
+        for _ in 0..3 {
+            app.handle_popup_key(KeyCode::Enter);
+        }
+
+        assert_eq!(app.settings.practice, PracticeType::Conjugation);
+    }
+
     #[test]
     fn test_popup_applies_settings_on_completion() {
         use super::Difficulty;
@@ -907,7 +1054,7 @@ mod tests {
 
         app.popup = Some(SettingsPopup::new(None));
         // step through the questions to the end
-        for _ in 0..4 {
+        for _ in 0..3 {
             app.handle_popup_key(KeyCode::Enter);
         }
         assert!(app.popup.is_none());
@@ -967,7 +1114,7 @@ mod tests {
 
         let mut app = App::new(generate_nouns(), generate_settings(), Some(42));
         app.popup = Some(SettingsPopup::new(None));
-        for _ in 0..4 {
+        for _ in 0..3 {
             app.handle_popup_key(KeyCode::Enter);
         }
 

@@ -9,7 +9,7 @@ expression: terminal.backend()
 "│                   ┌Settings Selection────────────────────┐                   │"
 "│                   │(Esc) quit | (Enter) select           │                   │"
 "│                   │(↑) move up | (↓) move down           │                   │"
-"│                   │                                      │                   │"
+"│                   │(Space) toggle                        │                   │"
 "│                   │┌────────────────────────────────────┐│                   │"
 "│                   ││Resume previous session?            ││                   │"
 "│                   │└────────────────────────────────────┘│                   │"
