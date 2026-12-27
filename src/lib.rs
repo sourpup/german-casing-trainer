@@ -1,6 +1,5 @@
 use color_eyre::Result;
 use crossterm::event::{self, KeyCode, KeyEventKind};
-use inquire::{Confirm, Select};
 use rand::{RngExt, SeedableRng};
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
@@ -31,7 +30,7 @@ pub enum Difficulty {
 }
 
 impl Difficulty {
-    /// Word-frequency threshold; replaces the magic f32s in settings_select.
+    /// Word-frequency threshold: how frequent a word must be to be asked.
     pub fn threshold(self) -> f32 {
         match self {
             Difficulty::Easy => 0.005,
@@ -66,7 +65,7 @@ pub fn save_settings(settings: &Settings) -> std::io::Result<()> {
 }
 
 /// Settings from `settings.json`, when one exists and parses. Asks nothing.
-fn load_saved_settings() -> Option<Settings> {
+pub fn load_saved_settings() -> Option<Settings> {
     let reader = BufReader::new(File::open("settings.json").ok()?);
     match from_reader::<_, Settings>(reader) {
         Ok(data) => Some(data),
@@ -75,73 +74,6 @@ fn load_saved_settings() -> Option<Settings> {
             None
         }
     }
-}
-
-pub fn load_settings() -> Result<Settings, serde_json::Error> {
-    match load_saved_settings() {
-        Some(data) => {
-            let resume = Confirm::new("Resume previous session?")
-                .with_default(true)
-                .prompt()
-                .unwrap();
-
-            match resume {
-                true => Ok(data),
-                false => settings_select(),
-            }
-        }
-
-        None => settings_select(),
-    }
-}
-
-fn settings_select() -> Result<Settings, serde_json::Error> {
-    let mut settings = Settings::default();
-    // determine what practice type the user wants
-    let options = vec!["casing trainer", "verb conjugation", "sentence formation"];
-    let mode_query = Select::new("please select training mode.", options.clone()).prompt();
-
-    settings.practice = match mode_query {
-        Ok(mode_query) => match options.into_iter().position(|x| x == mode_query) {
-            Some(0) => PracticeType::Casing,
-            Some(1) => PracticeType::Conjugation,
-            Some(2) => PracticeType::Sentence,
-            _ => {
-                println!("error while selecting mode: unexpected mode selected");
-                PracticeType::Casing
-            }
-        },
-        Err(_) => {
-            eprintln!("error while selecting mode");
-            PracticeType::Casing
-        }
-    };
-
-    let freq_options = vec!["Easy", "Medium", "Difficult", "Nightmare"];
-    let freq_query = Select::new("please select word difficulty", freq_options.clone()).prompt();
-    settings.difficulty = match freq_query {
-        Ok(freq_query) => match freq_options.into_iter().position(|x| x == freq_query) {
-            Some(0) => Difficulty::Easy,
-            Some(1) => Difficulty::Medium,
-            Some(2) => Difficulty::Hard,
-            Some(3) => Difficulty::Nightmare,
-            _ => {
-                println!("error while selecting difficulty: unexpected difficulty selected");
-                Difficulty::Easy
-            }
-        },
-        Err(_) => {
-            eprintln!("error while selecting difficulty");
-            Difficulty::Easy
-        }
-    };
-
-    match save_settings(&settings) {
-        Ok(()) => println!("successfully wrote to disk."),
-        Err(e) => println!("error writing settings to disk: {e}"),
-    }
-
-    Ok(settings)
 }
 
 #[derive(Debug, PartialEq)]
@@ -214,7 +146,7 @@ impl SettingsPopup {
     }
     /// `saved` are the settings from `settings.json`, if any. They decide both
     /// the first step and what `yes` on it applies.
-    fn new(saved: Option<Settings>) -> Self {
+    pub fn new(saved: Option<Settings>) -> Self {
         Self {
             // nothing saved: there is no session to resume, so the questions
             // start at the practice type

@@ -1,4 +1,4 @@
-use german_casing_trainer::{App, Settings, load_settings, parse_json};
+use german_casing_trainer::{App, SettingsPopup, load_saved_settings, parse_json};
 
 fn main() {
     println!("welcome to german casing trainer!");
@@ -8,13 +8,9 @@ fn main() {
         Err(_) => None,
     };
 
-    let settings = match load_settings() {
-        Ok(settings) => settings,
-        Err(e) => {
-            println!("error while selecting settings: {e}");
-            Settings::default()
-        }
-    };
+    // reading saved settings asks nothing; the popup asks whatever it needs,
+    // once there is a terminal to draw on
+    let saved = load_saved_settings();
 
     // filtering happens inside the app so changed settings take effect mid-run
     let all_words = match parse_json("all.json") {
@@ -23,5 +19,11 @@ fn main() {
     };
 
     let _ = color_eyre::install();
-    let _ = ratatui::run(|terminal| App::new(all_words, settings, seed).run(terminal));
+    let _ = ratatui::run(|terminal| {
+        let mut app = App::new(all_words, saved.clone().unwrap_or_default(), seed);
+        // with settings saved the flow opens on the resume step, otherwise on
+        // the practice type
+        app.popup = Some(SettingsPopup::new(saved));
+        app.run(terminal)
+    });
 }
