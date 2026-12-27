@@ -156,31 +156,40 @@ pub enum PopupStep {
 pub struct SettingsPopup {
     pub step: PopupStep,
     pub cursor: usize,
+    /// Settings from `settings.json`, when there is a session to resume. Their
+    /// presence is what puts the flow on the resume step.
+    saved: Option<Settings>,
     /// Choices made so far. Unset fields keep their defaults until the
-    /// matching menu step lands (commits 5a-5e).
+    /// matching menu step lands (commits 5b-5e).
     pending: Settings,
 }
 
 impl SettingsPopup {
-    fn new() -> Self {
+    /// `saved` are the settings from `settings.json`, if any. They decide both
+    /// the first step and what `yes` on it applies.
+    fn new(saved: Option<Settings>) -> Self {
         Self {
-            step: PopupStep::ResumeSession,
+            // nothing saved: there is no session to resume, so the questions
+            // start at the practice type
+            step: match saved {
+                Some(_) => PopupStep::ResumeSession,
+                None => PopupStep::PracticeType,
+            },
             cursor: 0,
+            saved,
             pending: Settings::default(),
         }
     }
 
     /// Commit the highlighted choice. Returns the settings to apply — and so
     /// closes the popup — once the flow ends: `yes` on the resume step loads
-    /// `settings.json` outright, the final step applies what was chosen.
+    /// the saved settings outright, the final step applies what was chosen.
     fn confirm(&mut self) -> Option<Settings> {
-        // nothing saved to resume: fall through to the questions
+        // the resume step is only reached with settings saved
         let resume = self.step == PopupStep::ResumeSession
             && self.options().get(self.cursor) == Some(&"yes");
         if resume {
-            if let Some(settings) = load_saved_settings() {
-                return Some(settings);
-            }
+            return self.saved.clone();
         }
 
         self.cursor = 0;
@@ -601,7 +610,9 @@ impl App {
                     },
                     InputMode::Question if key.kind == KeyEventKind::Press => match key.code {
                         KeyCode::Enter => self.submit_message(),
-                        KeyCode::Char('/') => self.popup = Some(SettingsPopup::new()),
+                        KeyCode::Char('/') => {
+                            self.popup = Some(SettingsPopup::new(load_saved_settings()));
+                        }
                         KeyCode::Char(to_insert) => self.enter_char(to_insert),
                         KeyCode::Backspace => self.delete_char(),
                         KeyCode::Left => self.move_cursor_left(),
@@ -736,9 +747,11 @@ fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::App;
+    use super::PopupStep;
     use super::Settings;
     use super::SettingsPopup;
     use super::Word;
+    use super::load_saved_settings;
     use insta::assert_snapshot;
     use ratatui::{Terminal as Rat_Term, backend::TestBackend};
 
@@ -836,7 +849,7 @@ mod tests {
         let nouns = generate_nouns();
 
         let mut app = App::new(nouns, settings, Some(42));
-        app.popup = Some(SettingsPopup::new());
+        app.popup = Some(SettingsPopup::new(Some(generate_settings())));
         let mut terminal = Rat_Term::new(TestBackend::new(80, 20)).unwrap();
         terminal.draw(|frame| app.render(frame)).unwrap();
         assert_snapshot!(terminal.backend());
@@ -864,6 +877,17 @@ mod tests {
         assert!(app.answer.is_empty(), "question should regenerate");
     }
 
+    /// With nothing saved there is no session to resume, so the flow starts at
+    /// the practice type instead of asking about a file that isn't there.
+    #[test]
+    fn test_popup_starts_at_practice_type_without_saved_settings() {
+        assert_eq!(SettingsPopup::new(None).step, PopupStep::PracticeType);
+        assert_eq!(
+            SettingsPopup::new(Some(generate_settings())).step,
+            PopupStep::ResumeSession
+        );
+    }
+
     #[test]
     fn test_popup_applies_settings_on_completion() {
         use super::Difficulty;
@@ -881,10 +905,9 @@ mod tests {
         let mut app = App::new(generate_nouns(), hard_neuter, Some(42));
         assert_eq!(app.words.len(), 1);
 
-        app.popup = Some(SettingsPopup::new());
-        // decline the resume, then step through to the end
-        app.handle_popup_key(KeyCode::Down);
-        for _ in 0..5 {
+        app.popup = Some(SettingsPopup::new(None));
+        // step through the questions to the end
+        for _ in 0..4 {
             app.handle_popup_key(KeyCode::Enter);
         }
         assert!(app.popup.is_none());
@@ -906,7 +929,7 @@ mod tests {
         std::fs::write("settings.json", saved).unwrap();
 
         let mut app = App::new(generate_nouns(), generate_settings(), Some(42));
-        app.popup = Some(SettingsPopup::new());
+        app.popup = Some(SettingsPopup::new(load_saved_settings()));
 
         // "yes" is already highlighted: it applies and closes at once
         app.handle_popup_key(KeyCode::Enter);
@@ -943,9 +966,8 @@ mod tests {
         std::fs::create_dir("settings.json").unwrap();
 
         let mut app = App::new(generate_nouns(), generate_settings(), Some(42));
-        app.popup = Some(SettingsPopup::new());
-        app.handle_popup_key(KeyCode::Down);
-        for _ in 0..5 {
+        app.popup = Some(SettingsPopup::new(None));
+        for _ in 0..4 {
             app.handle_popup_key(KeyCode::Enter);
         }
 
