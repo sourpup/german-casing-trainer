@@ -32,8 +32,8 @@ fn easy_mode_input() -> termlens::Result<()> {
 
     let written = std::fs::read_to_string("settings.json")?;
     assert!(
-        written.contains("\"frequency\":0.001"),
-        "expected Medium difficulty (0.001) in settings.json, got: {written}"
+        written.contains("\"difficulty\":\"Medium\""),
+        "expected Medium difficulty in settings.json, got: {written}"
     );
 
     for c in "das Gymnasium".chars() {

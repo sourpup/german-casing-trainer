@@ -15,33 +15,46 @@ use std::io::{BufReader, Write};
 #[doc(hidden)]
 mod throbber;
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub enum TrainingMode {
-    Easy,
-    Hard,
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub enum PracticeType {
+    Casing,
+    Conjugation,
     Sentence,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+pub enum Difficulty {
+    Easy,
+    Medium,
+    Hard,
+    Nightmare,
+}
+
+impl Difficulty {
+    /// Word-frequency threshold; replaces the magic f32s in settings_select.
+    pub fn threshold(self) -> f32 {
+        match self {
+            Difficulty::Easy => 0.005,
+            Difficulty::Medium => 0.001,
+            Difficulty::Hard => 0.00001,
+            Difficulty::Nightmare => 0.0,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Settings {
-    pub mode: TrainingMode,
-    pub frequency: f32,
-    pub genders: Vec<Gender>,
-    pub cases: Vec<Case>,
+    pub practice: PracticeType,
+    pub genders: Vec<Gender>, // only used by Casing / Sentence
+    pub difficulty: Difficulty,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
         Settings {
-            mode: TrainingMode::Easy,
-            frequency: 0.005,
+            practice: PracticeType::Casing,
             genders: vec![Gender::Masculine, Gender::Feminine, Gender::Neuter],
-            cases: vec![
-                Case::Nominative,
-                Case::Accusative,
-                Case::Dative,
-                Case::Genitive,
-            ],
+            difficulty: Difficulty::Easy,
         }
     }
 }
@@ -80,45 +93,42 @@ pub fn load_settings() -> Result<Settings, serde_json::Error> {
 
 fn settings_select() -> Result<Settings, serde_json::Error> {
     let mut settings = Settings::default();
-    // determine what mode the user wants to be in
-    let options = vec!["single word - easy", "single word - hard", "full sentences"];
+    // determine what practice type the user wants
+    let options = vec!["casing trainer", "verb conjugation", "sentence formation"];
     let mode_query = Select::new("please select training mode.", options.clone()).prompt();
 
-    settings.mode = match mode_query {
-        Ok(mode_query) => match options.into_iter().position(|x| x.contains(mode_query)) {
-            Some(0) => TrainingMode::Easy,
-            Some(1) => TrainingMode::Hard,
-            Some(2) => TrainingMode::Sentence,
+    settings.practice = match mode_query {
+        Ok(mode_query) => match options.into_iter().position(|x| x == mode_query) {
+            Some(0) => PracticeType::Casing,
+            Some(1) => PracticeType::Conjugation,
+            Some(2) => PracticeType::Sentence,
             _ => {
                 println!("error while selecting mode: unexpected mode selected");
-                TrainingMode::Easy
+                PracticeType::Casing
             }
         },
         Err(_) => {
             eprintln!("error while selecting mode");
-            TrainingMode::Easy
+            PracticeType::Casing
         }
     };
 
     let freq_options = vec!["Easy", "Medium", "Difficult", "Nightmare"];
     let freq_query = Select::new("please select word difficulty", freq_options.clone()).prompt();
-    settings.frequency = match freq_query {
-        Ok(freq_query) => match freq_options
-            .into_iter()
-            .position(|x| x.contains(freq_query))
-        {
-            Some(0) => 0.005,
-            Some(1) => 0.001,
-            Some(2) => 0.00001,
-            Some(3) => 0.,
+    settings.difficulty = match freq_query {
+        Ok(freq_query) => match freq_options.into_iter().position(|x| x == freq_query) {
+            Some(0) => Difficulty::Easy,
+            Some(1) => Difficulty::Medium,
+            Some(2) => Difficulty::Hard,
+            Some(3) => Difficulty::Nightmare,
             _ => {
-                println!("error while selecting frequency: unexpected frequency selected");
-                0.005
+                println!("error while selecting difficulty: unexpected difficulty selected");
+                Difficulty::Easy
             }
         },
         Err(_) => {
-            eprintln!("error while selecting mode");
-            0.005
+            eprintln!("error while selecting difficulty");
+            Difficulty::Easy
         }
     };
 
@@ -319,7 +329,7 @@ pub fn generate_noun_question(
 
     messages.push(" ".to_string());
 
-    if let TrainingMode::Easy = settings.mode {
+    if let PracticeType::Casing = settings.practice {
         match word.gender {
             Some(Gender::Masculine) => messages.push("gender: masculine".to_string()),
             Some(Gender::Feminine) => messages.push("gender: feminine".to_string()),
@@ -667,19 +677,12 @@ mod tests {
     use ratatui::{Terminal as Rat_Term, backend::TestBackend};
 
     fn generate_settings() -> Settings {
-        use super::Case;
         use super::Gender;
 
         let settings = super::Settings {
-            mode: super::TrainingMode::Easy,
-            frequency: 0.01,
+            practice: super::PracticeType::Casing,
             genders: vec![Gender::Masculine, Gender::Feminine, Gender::Neuter],
-            cases: vec![
-                Case::Nominative,
-                Case::Accusative,
-                Case::Dative,
-                Case::Genitive,
-            ],
+            difficulty: super::Difficulty::Easy,
         };
 
         settings
@@ -700,6 +703,16 @@ mod tests {
         };
 
         vec![word]
+    }
+
+    #[test]
+    fn test_difficulty_thresholds() {
+        use super::Difficulty::*;
+
+        assert_eq!(Easy.threshold(), 0.005);
+        assert_eq!(Medium.threshold(), 0.001);
+        assert_eq!(Hard.threshold(), 0.00001);
+        assert_eq!(Nightmare.threshold(), 0.0);
     }
 
     #[test]

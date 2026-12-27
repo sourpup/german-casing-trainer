@@ -19,7 +19,7 @@ fn main() {
     let all_words = parse_json("all.json");
 
     let all_nouns = match all_words {
-        Ok(data) => get_nouns(data, settings.frequency),
+        Ok(data) => get_nouns(data, settings.difficulty.threshold()),
         Err(e) => panic!("error while parsing json: {e}"),
     };
 
