@@ -25,6 +25,14 @@ fn easy_mode_input() -> termlens::Result<()> {
 
     // nothing saved yet, so the flow opens on the practice type
     terminal.wait_until(|screen| screen.contains("What would you like to practice?"))?;
+
+    // the popup comes up first: no question is drawn behind it
+    let screen = terminal.screen();
+    assert!(
+        !screen.contains("given the word"),
+        "expected no question behind the popup, screen was:\n{screen}"
+    );
+
     terminal.send(Key::Enter)?;
 
     // "casing trainer" conjugates nothing, so the tenses question is skipped

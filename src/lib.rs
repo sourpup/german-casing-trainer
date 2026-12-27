@@ -576,7 +576,10 @@ impl App {
 
     pub fn run(mut self, terminal: &mut DefaultTerminal) -> Result<()> {
         loop {
-            if self.answer.is_empty() {
+            // no question while the settings popup is up: it opens over the
+            // first question otherwise, and the settings it collects are the
+            // ones the question should be generated from
+            if self.answer.is_empty() && self.popup.is_none() {
                 self.next_question();
             }
 
