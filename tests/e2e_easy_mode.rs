@@ -18,22 +18,39 @@ fn easy_mode_input() -> termlens::Result<()> {
         .size(80, 24)
         .env_clear()
         .env("WORD_SEED", "6767")
-        .timeout(Duration::from_secs(5))
+        // the word file is 69 MB and parsed after the prompts; on a cold cache
+        // or a busy machine that alone eats several seconds
+        .timeout(Duration::from_secs(30))
         .spawn(env!("CARGO_BIN_EXE_german-casing-trainer"))?;
 
-    terminal.wait_until(|screen| screen.contains("please select training mode"))?;
+    // nothing saved yet, so the flow opens on the practice type
+    terminal.wait_until(|screen| screen.contains("What would you like to practice?"))?;
+
+    // the popup comes up first: no question is drawn behind it
+    let screen = terminal.screen();
+    assert!(
+        !screen.contains("given the word"),
+        "expected no question behind the popup, screen was:\n{screen}"
+    );
+
     terminal.send(Key::Enter)?;
 
-    terminal.wait_until(|screen| screen.contains("please select word difficulty"))?;
+    // "casing trainer" conjugates nothing, so the tenses question is skipped
+    terminal.wait_until(|screen| screen.contains("Which genders?"))?;
+    terminal.send(Key::Enter)?;
+
+    terminal.wait_until(|screen| screen.contains("Select difficulty"))?;
     terminal.send(Key::Down)?;
     terminal.send(Key::Enter)?;
 
+    // the popup reached the settings the prompts used to ask for, so the same
+    // seed still produces the same question
     terminal.wait_until(|screen| screen.contains("Gymnasium"))?;
 
     let written = std::fs::read_to_string("settings.json")?;
     assert!(
-        written.contains("\"frequency\":0.001"),
-        "expected Medium difficulty (0.001) in settings.json, got: {written}"
+        written.contains("\"difficulty\":\"Medium\""),
+        "expected Medium difficulty in settings.json, got: {written}"
     );
 
     for c in "das Gymnasium".chars() {

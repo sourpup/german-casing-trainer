@@ -1,141 +1,222 @@
 use color_eyre::Result;
 use crossterm::event::{self, KeyCode, KeyEventKind};
-use inquire::{Confirm, Select};
 use rand::{RngExt, SeedableRng};
-use ratatui::layout::{Constraint, Layout, Position};
+use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span, Text as RatatuiText};
-use ratatui::widgets::{Block, List, ListItem, Paragraph};
+use ratatui::widgets::{Block, Clear, List, ListItem, Paragraph};
 use ratatui::{DefaultTerminal, Frame};
 use serde::{Deserialize, Serialize};
 use serde_json::from_reader;
 use std::fs::File;
-use std::io::{BufReader, Write};
+use std::io::BufReader;
 
 #[doc(hidden)]
 mod throbber;
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub enum TrainingMode {
-    Easy,
-    Hard,
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub enum PracticeType {
+    Casing,
+    Conjugation,
     Sentence,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+pub enum Difficulty {
+    Easy,
+    Medium,
+    Hard,
+    Nightmare,
+}
+
+impl Difficulty {
+    /// Word-frequency threshold: how frequent a word must be to be asked.
+    pub fn threshold(self) -> f32 {
+        match self {
+            Difficulty::Easy => 0.005,
+            Difficulty::Medium => 0.001,
+            Difficulty::Hard => 0.00001,
+            Difficulty::Nightmare => 0.0,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Settings {
-    pub mode: TrainingMode,
-    pub frequency: f32,
-    pub genders: Vec<Gender>,
-    pub cases: Vec<Case>,
+    pub practice: PracticeType,
+    pub genders: Vec<Gender>, // only used by Casing / Sentence
+    pub difficulty: Difficulty,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
         Settings {
-            mode: TrainingMode::Easy,
-            frequency: 0.005,
+            practice: PracticeType::Casing,
             genders: vec![Gender::Masculine, Gender::Feminine, Gender::Neuter],
-            cases: vec![
-                Case::Nominative,
-                Case::Accusative,
-                Case::Dative,
-                Case::Genitive,
-            ],
+            difficulty: Difficulty::Easy,
         }
     }
 }
 
-pub fn load_settings() -> Result<Settings, serde_json::Error> {
-    let file = File::open("settings.json");
-    match file {
-        Ok(file) => {
-            let reader = BufReader::new(file);
-            let data = from_reader::<_, Settings>(reader);
-            match data {
-                Ok(data) => {
-                    let resume = Confirm::new("Resume previous session?")
-                        .with_default(true)
-                        .prompt()
-                        .unwrap();
+/// Write the settings to `settings.json`.
+pub fn save_settings(settings: &Settings) -> std::io::Result<()> {
+    let json = serde_json::to_string(settings).map_err(std::io::Error::other)?;
+    std::fs::write("settings.json", json)
+}
 
-                    match resume {
-                        true => Ok(data),
-                        false => settings_select(),
-                    }
-                }
-
-                Err(e) => {
-                    println!("error loading previous settings: {e}");
-                    settings_select()
-                }
-            }
-        }
+/// Settings from `settings.json`, when one exists and parses. Asks nothing.
+pub fn load_saved_settings() -> Option<Settings> {
+    let reader = BufReader::new(File::open("settings.json").ok()?);
+    match from_reader::<_, Settings>(reader) {
+        Ok(data) => Some(data),
         Err(e) => {
-            println!("error loading settings: {e}");
-            settings_select()
+            println!("error loading previous settings: {e}");
+            None
         }
     }
 }
 
-fn settings_select() -> Result<Settings, serde_json::Error> {
-    let mut settings = Settings::default();
-    // determine what mode the user wants to be in
-    let options = vec!["single word - easy", "single word - hard", "full sentences"];
-    let mode_query = Select::new("please select training mode.", options.clone()).prompt();
+#[derive(Debug, PartialEq)]
+pub enum PopupStep {
+    ResumeSession,
+    PracticeType,
+    Tenses,
+    Genders,
+    Difficulty,
+}
 
-    settings.mode = match mode_query {
-        Ok(mode_query) => match options.into_iter().position(|x| x.contains(mode_query)) {
-            Some(0) => TrainingMode::Easy,
-            Some(1) => TrainingMode::Hard,
-            Some(2) => TrainingMode::Sentence,
-            _ => {
-                println!("error while selecting mode: unexpected mode selected");
-                TrainingMode::Easy
-            }
-        },
-        Err(_) => {
-            eprintln!("error while selecting mode");
-            TrainingMode::Easy
-        }
-    };
+/// Practice types in menu order: the label shown, and what picking it sets.
+const PRACTICE_TYPES: &[(&str, PracticeType)] = &[
+    ("casing trainer", PracticeType::Casing),
+    ("verb conjugation", PracticeType::Conjugation),
+    ("sentence formation", PracticeType::Sentence),
+];
 
-    let freq_options = vec!["Easy", "Medium", "Difficult", "Nightmare"];
-    let freq_query = Select::new("please select word difficulty", freq_options.clone()).prompt();
-    settings.frequency = match freq_query {
-        Ok(freq_query) => match freq_options
-            .into_iter()
-            .position(|x| x.contains(freq_query))
-        {
-            Some(0) => 0.005,
-            Some(1) => 0.001,
-            Some(2) => 0.00001,
-            Some(3) => 0.,
-            _ => {
-                println!("error while selecting frequency: unexpected frequency selected");
-                0.005
-            }
-        },
-        Err(_) => {
-            eprintln!("error while selecting mode");
-            0.005
-        }
-    };
+/// Genders in menu order, same shape as [`PRACTICE_TYPES`].
+const GENDERS: &[(&str, Gender)] = &[
+    ("masculine", Gender::Masculine),
+    ("feminine", Gender::Feminine),
+    ("neuter", Gender::Neuter),
+];
 
-    let j = serde_json::to_string(&settings)?;
-    let buffer = File::create("settings.json");
-    match buffer {
-        Ok(mut buffer) => {
-            let resp = buffer.write_fmt(format_args!("{}", j));
-            match resp {
-                Ok(_) => println!("successfully wrote to disk."),
-                Err(e) => println!("error writing to disk: {e}"),
-            }
+const DIFFICULTIES: &[(&str, Difficulty)] = &[
+    ("easy", Difficulty::Easy),
+    ("medium", Difficulty::Medium),
+    ("hard", Difficulty::Hard),
+    ("nightmare", Difficulty::Nightmare),
+];
+
+pub struct SettingsPopup {
+    pub step: PopupStep,
+    pub cursor: usize,
+    /// Settings from `settings.json`, when there is a session to resume. Their
+    /// presence is what puts the flow on the resume step.
+    saved: Option<Settings>,
+    /// Choices made so far. Unset fields keep their defaults until the
+    /// matching menu step lands (commits 5c-5e).
+    pending: Settings,
+}
+
+impl SettingsPopup {
+    /// Toggle the multiselect option under the cursor. At least one gender
+    /// stays selected: an empty list would leave nothing to ask about.
+    fn toggle(&mut self) {
+        if self.step != PopupStep::Genders {
+            return;
         }
-        Err(e) => println!("error writing settings to disk: {e}"),
+        let gender = GENDERS[self.cursor].1.clone();
+        match self.pending.genders.iter().position(|g| *g == gender) {
+            Some(position) => {
+                if self.pending.genders.len() > 1 {
+                    self.pending.genders.remove(position);
+                }
+            }
+            None => self.pending.genders.push(gender),
+        }
     }
 
-    Ok(settings)
+    /// `[x] ` or `[ ] ` for the multiselect options, nothing on the steps that
+    /// pick a single one.
+    fn selection(&self, index: usize) -> &'static str {
+        match self.step {
+            PopupStep::Genders if self.pending.genders.contains(&GENDERS[index].1) => "[x] ",
+            PopupStep::Genders => "[ ] ",
+            _ => "",
+        }
+    }
+    /// `saved` are the settings from `settings.json`, if any. They decide both
+    /// the first step and what `yes` on it applies.
+    pub fn new(saved: Option<Settings>) -> Self {
+        Self {
+            // nothing saved: there is no session to resume, so the questions
+            // start at the practice type
+            step: match saved {
+                Some(_) => PopupStep::ResumeSession,
+                None => PopupStep::PracticeType,
+            },
+            cursor: 0,
+            saved,
+            pending: Settings::default(),
+        }
+    }
+
+    /// Commit the highlighted choice. Returns the settings to apply — and so
+    /// closes the popup — once the flow ends: `yes` on the resume step loads
+    /// the saved settings outright, the final step applies what was chosen.
+    fn confirm(&mut self) -> Option<Settings> {
+        // the resume step is only reached with settings saved
+        let resume = self.step == PopupStep::ResumeSession
+            && self.options().get(self.cursor) == Some(&"yes");
+        if resume {
+            return self.saved.clone();
+        }
+
+        match self.step {
+            PopupStep::ResumeSession => self.step = PopupStep::PracticeType,
+            PopupStep::PracticeType => {
+                self.pending.practice = PRACTICE_TYPES[self.cursor].1.clone();
+                // the casing trainer conjugates nothing
+                self.step = match self.pending.practice {
+                    PracticeType::Casing => PopupStep::Genders,
+                    _ => PopupStep::Tenses,
+                };
+            }
+            // verb conjugation genders no words
+            PopupStep::Tenses if self.pending.practice == PracticeType::Conjugation => {
+                self.step = PopupStep::Difficulty;
+            }
+            PopupStep::Tenses => self.step = PopupStep::Genders,
+            PopupStep::Genders => self.step = PopupStep::Difficulty,
+            PopupStep::Difficulty => {
+                self.pending.difficulty = DIFFICULTIES[self.cursor].1;
+                return Some(self.pending.clone());
+            }
+        }
+        self.cursor = 0;
+        None
+    }
+
+    /// Options for the current step; todo until commits 5c-5e.
+    fn options(&self) -> Vec<&'static str> {
+        match self.step {
+            PopupStep::ResumeSession => vec!["yes", "no"],
+            PopupStep::PracticeType => PRACTICE_TYPES.iter().map(|(label, _)| *label).collect(),
+            PopupStep::Tenses => vec!["todo"],
+            PopupStep::Genders => GENDERS.iter().map(|(label, _)| *label).collect(),
+            PopupStep::Difficulty => DIFFICULTIES.iter().map(|(label, _)| *label).collect(),
+        }
+    }
+
+    /// Question shown for the current step.
+    fn question(&self) -> &'static str {
+        match self.step {
+            PopupStep::ResumeSession => "Resume previous session?",
+            PopupStep::PracticeType => "What would you like to practice?",
+            PopupStep::Tenses => "Which tenses?",
+            PopupStep::Genders => "Which genders?",
+            PopupStep::Difficulty => "Select difficulty",
+        }
+    }
 }
 
 #[allow(dead_code)]
@@ -196,12 +277,15 @@ pub fn parse_json(file_name: &str) -> std::result::Result<Vec<Word>, serde_json:
     from_reader::<_, Vec<Word>>(reader)
 }
 
-pub fn get_nouns(
-    mut data: Vec<Word>,
-    frequency: f32,
-) -> std::result::Result<Vec<Word>, serde_json::Error> {
-    data.retain(|x| x.gender.is_some() && x.frequency > frequency);
-    Ok(data)
+/// Words a session can draw from: gendered, frequent enough for the
+/// difficulty, and in one of the selected genders.
+fn filter_words(words: &[Word], settings: &Settings) -> Vec<Word> {
+    words
+        .iter()
+        .filter(|w| w.gender.is_some() && w.frequency > settings.difficulty.threshold())
+        .filter(|w| settings.genders.contains(w.gender.as_ref().unwrap()))
+        .cloned()
+        .collect()
 }
 
 pub fn get_article(case: Case, gender: &Gender) -> String {
@@ -240,9 +324,16 @@ pub struct App {
     /// History of recorded messages
     pub messages: Vec<String>,
     pub words: Vec<Word>,
+    /// Everything parsed from the word file, unfiltered. `words` is re-derived
+    /// from this whenever settings change.
+    pub all_words: Vec<Word>,
     pub settings: Settings,
     pub answer: String,
     pub seed: Option<u64>,
+    pub popup: Option<SettingsPopup>,
+    /// A settings save failure waiting to be shown. `messages` is replaced on
+    /// every new question, so it cannot hold the error itself.
+    save_error: Option<String>,
 }
 
 // TODO: add
@@ -272,7 +363,7 @@ pub fn generate_noun_question(
 
     messages.push(" ".to_string());
 
-    if let TrainingMode::Easy = settings.mode {
+    if let PracticeType::Casing = settings.practice {
         match word.gender {
             Some(Gender::Masculine) => messages.push("gender: masculine".to_string()),
             Some(Gender::Feminine) => messages.push("gender: feminine".to_string()),
@@ -339,16 +430,21 @@ pub enum InputMode {
 }
 
 impl App {
-    pub const fn new(words: Vec<Word>, settings: Settings, seed: Option<u64>) -> Self {
+    pub fn new(words: Vec<Word>, settings: Settings, seed: Option<u64>) -> Self {
+        let all_words = words;
+        let words = filter_words(&all_words, &settings);
         Self {
             input: String::new(),
             input_mode: InputMode::Question,
             messages: Vec::new(),
             character_index: 0,
             words: words,
+            all_words: all_words,
             settings: settings,
             answer: String::new(),
             seed: seed,
+            popup: None,
+            save_error: None,
         }
     }
 
@@ -432,18 +528,70 @@ impl App {
         self.input_mode = InputMode::Answer;
     }
 
+    /// Adopt new settings mid-run: re-filter the word list and force the next
+    /// question to regenerate.
+    pub fn apply_settings(&mut self, settings: Settings) {
+        self.words = filter_words(&self.all_words, &settings);
+        self.settings = settings;
+        self.answer = String::new();
+    }
+
+    /// Ask for the next word and replace the message list with it, keeping any
+    /// error still waiting to be shown.
+    fn next_question(&mut self) {
+        let mut messages =
+            generate_noun_question(self.words.clone(), self.settings.clone(), self.seed);
+        self.answer = messages.pop().unwrap();
+        if let Some(error) = self.save_error.take() {
+            messages.push(error);
+        }
+        self.messages = messages;
+    }
+
+    fn handle_popup_key(&mut self, code: KeyCode) {
+        // taken out of self so the completion path can borrow self mutably
+        let Some(mut popup) = self.popup.take() else {
+            return;
+        };
+        let count = popup.options().len();
+        match code {
+            KeyCode::Up => popup.cursor = popup.cursor.saturating_sub(1),
+            KeyCode::Down => popup.cursor = (popup.cursor + 1).min(count.saturating_sub(1)),
+            KeyCode::Enter => {
+                if let Some(settings) = popup.confirm() {
+                    self.popup = None;
+                    if let Err(e) = save_settings(&settings) {
+                        self.save_error = Some(format!("error saving settings: {e}"));
+                    }
+                    self.apply_settings(settings);
+                    return;
+                }
+            }
+            KeyCode::Esc => return,
+            KeyCode::Char(' ') => popup.toggle(),
+            _ => {}
+        }
+        self.popup = Some(popup);
+    }
+
     pub fn run(mut self, terminal: &mut DefaultTerminal) -> Result<()> {
         loop {
-            if self.answer.is_empty() {
-                let mut messages =
-                    generate_noun_question(self.words.clone(), self.settings.clone(), self.seed);
-                self.answer = messages.pop().unwrap();
-                self.messages = messages;
+            // no question while the settings popup is up: it opens over the
+            // first question otherwise, and the settings it collects are the
+            // ones the question should be generated from
+            if self.answer.is_empty() && self.popup.is_none() {
+                self.next_question();
             }
 
             terminal.draw(|frame| self.render(frame))?;
 
             if let Some(key) = event::read()?.as_key_press_event() {
+                if self.popup.is_some() {
+                    if key.kind == KeyEventKind::Press {
+                        self.handle_popup_key(key.code);
+                    }
+                    continue;
+                }
                 match self.input_mode {
                     InputMode::Answer => match key.code {
                         KeyCode::Enter => {
@@ -457,6 +605,9 @@ impl App {
                     },
                     InputMode::Question if key.kind == KeyEventKind::Press => match key.code {
                         KeyCode::Enter => self.submit_message(),
+                        KeyCode::Char('/') => {
+                            self.popup = Some(SettingsPopup::new(load_saved_settings()));
+                        }
                         KeyCode::Char(to_insert) => self.enter_char(to_insert),
                         KeyCode::Backspace => self.delete_char(),
                         KeyCode::Left => self.move_cursor_left(),
@@ -531,51 +682,138 @@ impl App {
             .collect();
         let messages = List::new(messages).block(Block::bordered().title("Messages"));
         frame.render_widget(messages, messages_area);
+
+        if let Some(popup) = &self.popup {
+            let area = centered_rect(frame.area(), 50, 60);
+            frame.render_widget(Clear, area); // wipe what's behind the popup
+            let outer = Block::bordered().title("Settings Selection");
+            let inner = outer.inner(area);
+            frame.render_widget(outer, area);
+            // help on top, then the question and the options — each in its own
+            // border; the options area gets the larger share
+            let [help_area, question_area, options_area] = Layout::vertical([
+                Constraint::Length(3), // one line per key hint
+                Constraint::Length(3), // the question, bordered
+                Constraint::Min(0),    // the options, bordered
+            ])
+            .areas(inner);
+            frame.render_widget(
+                Paragraph::new(RatatuiText::from(vec![
+                    Line::from("(Esc) quit | (Enter) select"),
+                    Line::from("(↑) move up | (↓) move down"),
+                    Line::from("(Space) toggle"),
+                ])),
+                help_area,
+            );
+            frame.render_widget(
+                Paragraph::new(popup.question()).block(Block::bordered()),
+                question_area,
+            );
+            let items = popup
+                .options()
+                .iter()
+                .enumerate()
+                .map(|(i, o)| {
+                    let marker = if i == popup.cursor { "> " } else { "  " };
+                    ListItem::new(format!("{marker}{}{o}", popup.selection(i)))
+                })
+                .collect::<Vec<_>>();
+            frame.render_widget(List::new(items).block(Block::bordered()), options_area);
+        }
     }
+}
+
+fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {
+    let [_, mid, _] = Layout::horizontal([
+        Constraint::Fill(1),
+        Constraint::Percentage(width),
+        Constraint::Fill(1),
+    ])
+    .areas(area);
+    let [_, mid, _] = Layout::vertical([
+        Constraint::Fill(1),
+        Constraint::Percentage(height),
+        Constraint::Fill(1),
+    ])
+    .areas(mid);
+    mid
 }
 
 #[cfg(test)]
 mod tests {
     use super::App;
+    use super::PopupStep;
     use super::Settings;
+    use super::SettingsPopup;
     use super::Word;
+    use super::load_saved_settings;
     use insta::assert_snapshot;
     use ratatui::{Terminal as Rat_Term, backend::TestBackend};
 
     fn generate_settings() -> Settings {
-        use super::Case;
         use super::Gender;
 
         let settings = super::Settings {
-            mode: super::TrainingMode::Easy,
-            frequency: 0.01,
+            practice: super::PracticeType::Casing,
             genders: vec![Gender::Masculine, Gender::Feminine, Gender::Neuter],
-            cases: vec![
-                Case::Nominative,
-                Case::Accusative,
-                Case::Dative,
-                Case::Genitive,
-            ],
+            difficulty: super::Difficulty::Easy,
         };
 
         settings
     }
 
+    /// `settings.json` sits at a fixed path, so the tests that touch it take
+    /// turns and each starts and ends without one. The guard is only held for
+    /// its Drop, never read.
+    struct SettingsFile(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+    impl SettingsFile {
+        fn new() -> Self {
+            static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let guard = LOCK
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            std::fs::remove_file("settings.json").ok();
+            SettingsFile(guard)
+        }
+    }
+
+    impl Drop for SettingsFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file("settings.json");
+            let _ = std::fs::remove_dir("settings.json");
+        }
+    }
+
     fn generate_nouns() -> Vec<Word> {
         use super::Gender;
 
-        let trans = super::Translations {
-            en: vec!["Table".to_string()],
-        };
-        let word = Word {
+        let word = |lemma: &str, gender: Gender, frequency: f32| Word {
             word_type: super::WordType::Noun,
-            lemma: "Tisch".to_string(),
-            gender: Some(Gender::Masculine),
-            frequency: 0.99,
-            translations: trans,
+            lemma: lemma.to_string(),
+            gender: Some(gender),
+            frequency,
+            translations: super::Translations {
+                en: vec!["Table".to_string()],
+            },
         };
 
-        vec![word]
+        vec![
+            word("Tisch", Gender::Masculine, 0.99),
+            word("Mauer", Gender::Feminine, 0.002),
+            word("Tier", Gender::Neuter, 0.5),
+            word("Atom", Gender::Neuter, 0.0000001),
+        ]
+    }
+
+    #[test]
+    fn test_difficulty_thresholds() {
+        use super::Difficulty::*;
+
+        assert_eq!(Easy.threshold(), 0.005);
+        assert_eq!(Medium.threshold(), 0.001);
+        assert_eq!(Hard.threshold(), 0.00001);
+        assert_eq!(Nightmare.threshold(), 0.0);
     }
 
     #[test]
@@ -598,6 +836,270 @@ mod tests {
         let mut terminal = Rat_Term::new(TestBackend::new(80, 20)).unwrap();
         terminal.draw(|frame| app.render(frame)).unwrap();
         assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn test_settings_popup() {
+        let settings = generate_settings();
+        let nouns = generate_nouns();
+
+        let mut app = App::new(nouns, settings, Some(42));
+        app.popup = Some(SettingsPopup::new(Some(generate_settings())));
+        let mut terminal = Rat_Term::new(TestBackend::new(80, 20)).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn test_apply_settings_refilters_words() {
+        use super::Difficulty::*;
+        use super::Gender;
+        use super::PracticeType;
+
+        let mut app = App::new(generate_nouns(), generate_settings(), Some(42));
+        // easy threshold 0.005 keeps Tisch and Tier only
+        assert_eq!(app.words.len(), 2);
+
+        // medium (0.001) plus a gender restriction
+        app.apply_settings(super::Settings {
+            practice: PracticeType::Casing,
+            genders: vec![Gender::Masculine],
+            difficulty: Medium,
+        });
+        let lemmas: Vec<&str> = app.words.iter().map(|w| w.lemma.as_str()).collect();
+        assert_eq!(lemmas, vec!["Tisch"]);
+        assert_eq!(app.settings.difficulty, Medium);
+        assert!(app.answer.is_empty(), "question should regenerate");
+    }
+
+    /// With nothing saved there is no session to resume, so the flow starts at
+    /// the practice type instead of asking about a file that isn't there.
+    #[test]
+    fn test_popup_starts_at_practice_type_without_saved_settings() {
+        assert_eq!(SettingsPopup::new(None).step, PopupStep::PracticeType);
+        assert_eq!(
+            SettingsPopup::new(Some(generate_settings())).step,
+            PopupStep::ResumeSession
+        );
+    }
+
+    /// Each practice type is only asked the steps it can use: the casing
+    /// trainer conjugates nothing, verb conjugation genders no words.
+    #[test]
+    fn test_popup_asks_only_the_steps_that_apply() {
+        // practice type option, then the steps it walks
+        let flows: [(usize, &[PopupStep]); 3] = [
+            (0, &[PopupStep::Genders, PopupStep::Difficulty]),
+            (1, &[PopupStep::Tenses, PopupStep::Difficulty]),
+            (
+                2,
+                &[PopupStep::Tenses, PopupStep::Genders, PopupStep::Difficulty],
+            ),
+        ];
+
+        for (option, steps) in flows {
+            let mut popup = SettingsPopup::new(None);
+            popup.cursor = option;
+
+            for step in steps {
+                popup.confirm();
+                assert_eq!(popup.step, *step, "practice type option {option}");
+            }
+            assert!(popup.confirm().is_some(), "option {option} should end");
+        }
+    }
+
+    /// The difficulty step is the last one: it records its choice, applies it
+    /// and closes the flow.
+    #[test]
+    fn test_popup_difficulty_step_records_choice() {
+        use super::Difficulty;
+        use crossterm::event::KeyCode;
+
+        let _settings = SettingsFile::new();
+
+        let mut app = App::new(generate_nouns(), generate_settings(), Some(42));
+        app.popup = Some(SettingsPopup::new(None));
+
+        // past the practice type and the gender step
+        app.handle_popup_key(KeyCode::Enter);
+        app.handle_popup_key(KeyCode::Enter);
+        assert_eq!(app.popup.as_ref().unwrap().step, PopupStep::Difficulty);
+
+        // "medium" is the second option
+        app.handle_popup_key(KeyCode::Down);
+        app.handle_popup_key(KeyCode::Enter);
+
+        assert_eq!(app.settings.difficulty, Difficulty::Medium);
+        assert!(app.popup.is_none());
+        // medium lets Mauer in that easy had already dropped
+        let lemmas: Vec<&str> = app.words.iter().map(|w| w.lemma.as_str()).collect();
+        assert_eq!(lemmas, vec!["Tisch", "Mauer", "Tier"]);
+    }
+
+    /// The gender step toggles selections rather than picking one, and never
+    /// lets the list run empty.
+    #[test]
+    fn test_popup_gender_multiselect() {
+        use super::Gender;
+        use crossterm::event::KeyCode;
+
+        let _settings = SettingsFile::new();
+
+        let mut app = App::new(generate_nouns(), generate_settings(), Some(42));
+        app.popup = Some(SettingsPopup::new(None));
+        // past the practice type
+        app.handle_popup_key(KeyCode::Enter);
+        assert_eq!(app.popup.as_ref().unwrap().step, PopupStep::Genders);
+
+        // masculine off, then feminine: only neuter is left
+        app.handle_popup_key(KeyCode::Char(' '));
+        app.handle_popup_key(KeyCode::Down);
+        app.handle_popup_key(KeyCode::Char(' '));
+        // and the last one cannot be removed
+        app.handle_popup_key(KeyCode::Down);
+        app.handle_popup_key(KeyCode::Char(' '));
+
+        for _ in 0..2 {
+            app.handle_popup_key(KeyCode::Enter);
+        }
+
+        assert_eq!(app.settings.genders, vec![Gender::Neuter]);
+        // easy keeps Tier above the threshold; Atom is too rare
+        let lemmas: Vec<&str> = app.words.iter().map(|w| w.lemma.as_str()).collect();
+        assert_eq!(lemmas, vec!["Tier"]);
+    }
+
+    /// The gender step shows what is selected, not only where the cursor is.
+    #[test]
+    fn test_settings_popup_genders() {
+        use crossterm::event::KeyCode;
+
+        let mut app = App::new(generate_nouns(), generate_settings(), Some(42));
+        app.popup = Some(SettingsPopup::new(None));
+        app.handle_popup_key(KeyCode::Enter);
+        app.handle_popup_key(KeyCode::Char(' '));
+
+        let mut terminal = Rat_Term::new(TestBackend::new(80, 20)).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        assert_snapshot!(terminal.backend());
+    }
+
+    /// The practice type menu records its choice rather than leaving the
+    /// default in place.
+    #[test]
+    fn test_popup_practice_type_menu_records_choice() {
+        use super::PracticeType;
+        use crossterm::event::KeyCode;
+
+        let _settings = SettingsFile::new();
+
+        let mut app = App::new(generate_nouns(), generate_settings(), Some(42));
+        app.popup = Some(SettingsPopup::new(None));
+
+        // "verb conjugation" is the second option
+        app.handle_popup_key(KeyCode::Down);
+        assert_eq!(app.popup.as_ref().unwrap().cursor, 1);
+
+        for _ in 0..3 {
+            app.handle_popup_key(KeyCode::Enter);
+        }
+
+        assert_eq!(app.settings.practice, PracticeType::Conjugation);
+    }
+
+    #[test]
+    fn test_popup_applies_settings_on_completion() {
+        use super::Difficulty;
+        use super::Gender;
+        use crossterm::event::KeyCode;
+
+        let _settings = SettingsFile::new();
+
+        // hard + neuter only leaves just Tier
+        let hard_neuter = Settings {
+            practice: super::PracticeType::Casing,
+            genders: vec![Gender::Neuter],
+            difficulty: Difficulty::Hard,
+        };
+        let mut app = App::new(generate_nouns(), hard_neuter, Some(42));
+        assert_eq!(app.words.len(), 1);
+
+        app.popup = Some(SettingsPopup::new(None));
+        // step through the questions to the end
+        for _ in 0..3 {
+            app.handle_popup_key(KeyCode::Enter);
+        }
+        assert!(app.popup.is_none());
+        assert_eq!(app.settings.genders, Settings::default().genders);
+        assert_eq!(app.settings.difficulty, Difficulty::Easy);
+        assert_eq!(app.words.len(), 2);
+        assert!(app.answer.is_empty(), "question should regenerate");
+    }
+
+    #[test]
+    fn test_popup_resume_yes_loads_saved_settings() {
+        use super::Difficulty;
+        use super::Gender;
+        use crossterm::event::KeyCode;
+
+        let _settings = SettingsFile::new();
+
+        let saved = r#"{"practice":"Sentence","genders":["f"],"difficulty":"Hard"}"#;
+        std::fs::write("settings.json", saved).unwrap();
+
+        let mut app = App::new(generate_nouns(), generate_settings(), Some(42));
+        app.popup = Some(SettingsPopup::new(load_saved_settings()));
+
+        // "yes" is already highlighted: it applies and closes at once
+        app.handle_popup_key(KeyCode::Enter);
+
+        assert!(app.popup.is_none());
+        assert_eq!(app.settings.practice, super::PracticeType::Sentence);
+        assert_eq!(app.settings.genders, vec![Gender::Feminine]);
+        assert_eq!(app.settings.difficulty, Difficulty::Hard);
+        // Mauer is the only feminine word left above Hard's threshold
+        let lemmas: Vec<&str> = app.words.iter().map(|w| w.lemma.as_str()).collect();
+        assert_eq!(lemmas, vec!["Mauer"]);
+    }
+
+    #[test]
+    fn test_save_settings_round_trip() {
+        let _settings = SettingsFile::new();
+
+        let settings = Settings {
+            practice: super::PracticeType::Sentence,
+            genders: vec![super::Gender::Neuter],
+            difficulty: super::Difficulty::Nightmare,
+        };
+        super::save_settings(&settings).unwrap();
+
+        assert_eq!(super::load_saved_settings(), Some(settings));
+    }
+
+    #[test]
+    fn test_save_failure_reaches_the_messages() {
+        use crossterm::event::KeyCode;
+
+        // a directory cannot be overwritten, so the save has to fail
+        let _settings = SettingsFile::new();
+        std::fs::create_dir("settings.json").unwrap();
+
+        let mut app = App::new(generate_nouns(), generate_settings(), Some(42));
+        app.popup = Some(SettingsPopup::new(None));
+        for _ in 0..3 {
+            app.handle_popup_key(KeyCode::Enter);
+        }
+
+        app.next_question();
+        let shown = app.messages.join("\n");
+        assert!(
+            shown.contains("error saving settings"),
+            "expected a save error, messages were:\n{shown}"
+        );
+        // the error is shown once, not on every question after it
+        app.next_question();
+        assert!(!app.messages.join("\n").contains("error saving settings"));
     }
 
     #[test]
