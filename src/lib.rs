@@ -167,6 +167,13 @@ const GENDERS: &[(&str, Gender)] = &[
     ("neuter", Gender::Neuter),
 ];
 
+const DIFFICULTIES: &[(&str, Difficulty)] = &[
+    ("easy", Difficulty::Easy),
+    ("medium", Difficulty::Medium),
+    ("hard", Difficulty::Hard),
+    ("nightmare", Difficulty::Nightmare),
+];
+
 pub struct SettingsPopup {
     pub step: PopupStep,
     pub cursor: usize,
@@ -248,7 +255,10 @@ impl SettingsPopup {
             }
             PopupStep::Tenses => self.step = PopupStep::Genders,
             PopupStep::Genders => self.step = PopupStep::Difficulty,
-            PopupStep::Difficulty => return Some(self.pending.clone()),
+            PopupStep::Difficulty => {
+                self.pending.difficulty = DIFFICULTIES[self.cursor].1;
+                return Some(self.pending.clone());
+            }
         }
         self.cursor = 0;
         None
@@ -261,7 +271,7 @@ impl SettingsPopup {
             PopupStep::PracticeType => PRACTICE_TYPES.iter().map(|(label, _)| *label).collect(),
             PopupStep::Tenses => vec!["todo"],
             PopupStep::Genders => GENDERS.iter().map(|(label, _)| *label).collect(),
-            PopupStep::Difficulty => vec!["todo"],
+            PopupStep::Difficulty => DIFFICULTIES.iter().map(|(label, _)| *label).collect(),
         }
     }
 
@@ -962,6 +972,34 @@ mod tests {
             }
             assert!(popup.confirm().is_some(), "option {option} should end");
         }
+    }
+
+    /// The difficulty step is the last one: it records its choice, applies it
+    /// and closes the flow.
+    #[test]
+    fn test_popup_difficulty_step_records_choice() {
+        use super::Difficulty;
+        use crossterm::event::KeyCode;
+
+        let _settings = SettingsFile::new();
+
+        let mut app = App::new(generate_nouns(), generate_settings(), Some(42));
+        app.popup = Some(SettingsPopup::new(None));
+
+        // past the practice type and the gender step
+        app.handle_popup_key(KeyCode::Enter);
+        app.handle_popup_key(KeyCode::Enter);
+        assert_eq!(app.popup.as_ref().unwrap().step, PopupStep::Difficulty);
+
+        // "medium" is the second option
+        app.handle_popup_key(KeyCode::Down);
+        app.handle_popup_key(KeyCode::Enter);
+
+        assert_eq!(app.settings.difficulty, Difficulty::Medium);
+        assert!(app.popup.is_none());
+        // medium lets Mauer in that easy had already dropped
+        let lemmas: Vec<&str> = app.words.iter().map(|w| w.lemma.as_str()).collect();
+        assert_eq!(lemmas, vec!["Tisch", "Mauer", "Tier"]);
     }
 
     /// The gender step toggles selections rather than picking one, and never
