@@ -1,4 +1,4 @@
-use german_casing_trainer::{App, Settings, get_nouns, load_settings, parse_json};
+use german_casing_trainer::{App, Settings, load_settings, parse_json};
 
 fn main() {
     println!("welcome to german casing trainer!");
@@ -16,18 +16,12 @@ fn main() {
         }
     };
 
-    let all_words = parse_json("all.json");
-
-    let all_nouns = match all_words {
-        Ok(data) => get_nouns(data, settings.difficulty.threshold()),
+    // filtering happens inside the app so changed settings take effect mid-run
+    let all_words = match parse_json("all.json") {
+        Ok(data) => data,
         Err(e) => panic!("error while parsing json: {e}"),
     };
 
-    let nouns = match all_nouns {
-        Ok(data) => data,
-        Err(e) => panic!("error while removing non-nouns: {e}"),
-    };
-
     let _ = color_eyre::install();
-    let _ = ratatui::run(|terminal| App::new(nouns, settings, seed).run(terminal));
+    let _ = ratatui::run(|terminal| App::new(all_words, settings, seed).run(terminal));
 }
