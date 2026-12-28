@@ -2,6 +2,7 @@
 name = "german-casing-trainer"
 version = "0.1.0"
 edition = "2024"
+default-run = "german-casing-trainer"
 
 [dependencies]
 rand = "0.10.3"
@@ -21,7 +22,14 @@ ratatui = { version = "0.30", default-features = false, features = [
 console_error_panic_hook = "0.1"
 # rand 0.10 → getrandom 0.4; without this the browser build has no entropy source
 getrandom = { version = "0.4", features = ["wasm_js"] }
+# 0.3.1 moves the keydown listener onto the grid element, which then needs an
+# explicit focus before typing lands; 0.3.0 listens on the document
+ratzilla = "=0.3.0"
 
 [dev-dependencies]
 insta = "1.49.0"
 termlens = "0.11.6"
+
+[[bin]]
+name = "german-casing-trainer-web"
+path = "src/bin/web.rs"

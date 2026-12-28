@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <base data-trunk-public-url />
+    <link data-trunk rel="rust" href="../Cargo.toml" data-bin="german-casing-trainer-web" />
+    <title>german casing trainer</title>
+    <style>
+      body {
+        margin: 0;
+        background: #121212;
+        color: #f8f1e8;
+        font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+      }
+      /* ratzilla fixes each row at 15px; let the font's own metrics win */
+      #trainer-terminal pre {
+        margin: 0;
+        font: inherit;
+        height: auto !important;
+        line-height: 20px;
+      }
+    </style>
+  </head>
+  <body>
+    <pre id="trainer-terminal" tabindex="0"></pre>
+  </body>
+</html>
