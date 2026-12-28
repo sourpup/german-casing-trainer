@@ -1,16 +1,21 @@
+#[cfg(not(target_arch = "wasm32"))]
 use color_eyre::Result;
+#[cfg(not(target_arch = "wasm32"))]
 use crossterm::event::{self, KeyCode, KeyEvent};
 use rand::{RngExt, SeedableRng};
+#[cfg(not(target_arch = "wasm32"))]
+use ratatui::DefaultTerminal;
+use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span, Text as RatatuiText};
 use ratatui::widgets::{Block, Clear, List, ListItem, Paragraph};
-use ratatui::{DefaultTerminal, Frame};
 use serde::{Deserialize, Serialize};
 use serde_json::from_reader;
 use std::fs::File;
 use std::io::BufReader;
 
+#[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
 mod throbber;
 
@@ -265,6 +270,13 @@ pub struct Word {
     pub translations: Translations,
 }
 
+/// Parse the word list from a string. No filesystem, no progress animation.
+pub fn parse_words(json: &str) -> std::result::Result<Vec<Word>, serde_json::Error> {
+    serde_json::from_str(json)
+}
+
+/// Read and parse the word list from `file_name`, with the loading throbber.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn parse_json(file_name: &str) -> std::result::Result<Vec<Word>, serde_json::Error> {
     use throbber::{CIRCLE_F, Throbber};
     let mut throbber = Throbber::default()
@@ -446,6 +458,7 @@ pub enum Input {
 }
 
 /// Native keys only; the browser binary maps its own key codes instead.
+#[cfg(not(target_arch = "wasm32"))]
 impl From<KeyEvent> for Input {
     fn from(key: KeyEvent) -> Self {
         match key.code {
@@ -651,6 +664,7 @@ impl App {
     }
 
     /// Native loop, unchanged in behaviour: blocking read, then the shared step.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn run(mut self, terminal: &mut DefaultTerminal) -> Result<()> {
         loop {
             self.ensure_question();
@@ -846,6 +860,20 @@ mod tests {
             word("Tier", Gender::Neuter, 0.5),
             word("Atom", Gender::Neuter, 0.0000001),
         ]
+    }
+
+    #[test]
+    fn test_parse_words_reads_a_word_list() {
+        // the shape the web binary will hand to parse_words after a fetch
+        let words = super::parse_words(
+            r#"[{"type":"noun","gender":"m","lemma":"Tisch","frequency":0.99,"translations":{"en":["table"]}}]"#,
+        )
+        .unwrap();
+
+        assert_eq!(words.len(), 1);
+        assert_eq!(words[0].lemma, "Tisch");
+        assert_eq!(words[0].word_type, super::WordType::Noun);
+        assert_eq!(words[0].gender, Some(super::Gender::Masculine));
     }
 
     #[test]
