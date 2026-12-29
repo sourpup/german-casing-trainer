@@ -23,9 +23,51 @@
         height: auto !important;
         line-height: 20px;
       }
+      /* focusable but invisible: a display:none input cannot take focus */
+      #keyboard-shim {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        border: 0;
+        opacity: 0;
+        /* 16px stops iOS from zooming the page when the keyboard opens */
+        font-size: 16px;
+      }
     </style>
   </head>
   <body>
     <pre id="trainer-terminal" tabindex="0"></pre>
+    <input
+      id="keyboard-shim"
+      aria-label="answer"
+      autocomplete="off"
+      autocorrect="off"
+      autocapitalize="off"
+      spellcheck="false"
+      tabindex="-1"
+    />
+    <script>
+      // A focused <pre> cannot summon a soft keyboard; a hidden input can, and
+      // its keydowns bubble to the document, where ratzilla's listener waits.
+      const shim = document.getElementById("keyboard-shim");
+      document.addEventListener("click", () => shim.focus());
+      // the shim must stay empty or a character would arrive twice: once from
+      // the keydown that ratzilla sees, once typed into it. Only real characters
+      // are swallowed; Dead/Unidentified keys carry soft-keyboard composition
+      // (umlauts via long-press) and must reach the input event instead.
+      shim.addEventListener("keydown", (event) => {
+        if (event.key.length === 1) event.preventDefault();
+      });
+      // keyboards that type without a usable keydown still land here
+      shim.addEventListener("input", () => {
+        for (const char of shim.value) {
+          document.dispatchEvent(new KeyboardEvent("keydown", { key: char }));
+        }
+        shim.value = "";
+      });
+    </script>
   </body>
 </html>
