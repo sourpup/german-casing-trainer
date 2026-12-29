@@ -25,9 +25,13 @@ getrandom = { version = "0.4", features = ["wasm_js"] }
 # 0.3.1 moves the keydown listener onto the grid element, which then needs an
 # explicit focus before typing lands; 0.3.0 listens on the document
 ratzilla = "=0.3.0"
-# localStorage for the settings, which ratzilla does not enable; `Window` is
-# for `web_sys::window()`, which ratzilla happens to enable already
-web-sys = { version = "0.3", features = ["Storage", "Window"] }
+# fetching the per-difficulty word lists: spawn_local plus awaiting fetch promises
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+# localStorage for the settings and fetch for the word lists, which ratzilla
+# does not enable; `Window` is for `web_sys::window()`, which ratzilla happens
+# to enable already
+web-sys = { version = "0.3", features = ["Response", "Storage", "Window"] }
 
 [dev-dependencies]
 insta = "1.49.0"

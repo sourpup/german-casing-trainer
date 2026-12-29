@@ -5,8 +5,13 @@
 mod wasm {
     use std::{cell::RefCell, collections::VecDeque, error::Error, rc::Rc};
 
-    use german_casing_trainer::{App, Input, SettingsPopup, load_saved_settings, parse_words};
+    use german_casing_trainer::{
+        App, Difficulty, Input, SettingsPopup, Word, load_saved_settings, parse_words,
+    };
     use ratzilla::{DomBackend, WebRenderer, event::KeyEvent};
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen_futures::{JsFuture, spawn_local};
+    use web_sys::{Response, window};
 
     const TERMINAL_ID: &str = "trainer-terminal";
 
@@ -32,6 +37,66 @@ mod wasm {
         }
     }
 
+    /// State of the word-list fetch, shared by the frame loop and the future
+    /// that performs it.
+    enum Fetch {
+        /// Nothing in flight; a fetch for the selected difficulty may start.
+        Idle,
+        /// A fetch is running.
+        Loading,
+        /// A fetch finished; the words wait to be adopted.
+        Ready(Difficulty, Vec<Word>),
+        /// A fetch failed; the `String` is the reason to show.
+        Failed(String),
+    }
+
+    /// The asset Trunk serves beside the page, for each difficulty the embed
+    /// does not cover.
+    fn words_asset(difficulty: Difficulty) -> &'static str {
+        match difficulty {
+            Difficulty::Hard => "words-hard.json",
+            Difficulty::Nightmare => "words-nightmare.json",
+            Difficulty::Easy | Difficulty::Medium => {
+                unreachable!("easy and medium are covered by the embed")
+            }
+        }
+    }
+
+    fn js_error(value: wasm_bindgen::JsValue) -> String {
+        value.as_string().unwrap_or_else(|| "unknown error".to_string())
+    }
+
+    /// Fetch and parse one per-difficulty word list.
+    async fn fetch_words(asset: &'static str) -> Result<Vec<Word>, String> {
+        let win = window().ok_or_else(|| "no window".to_string())?;
+        let response = JsFuture::from(win.fetch_with_str(asset))
+            .await
+            .map_err(js_error)?
+            .dyn_into::<Response>()
+            .map_err(|_| "fetch did not return a response".to_string())?;
+        if !response.ok() {
+            return Err(format!("HTTP {}", response.status()));
+        }
+        let text = JsFuture::from(response.text().map_err(js_error)?)
+            .await
+            .map_err(js_error)?
+            .as_string()
+            .ok_or_else(|| "response body is not text".to_string())?;
+        parse_words(&text).map_err(|e| e.to_string())
+    }
+
+    /// Start fetching `difficulty`'s list; the outcome lands in `fetch`.
+    fn start_fetch(difficulty: Difficulty, fetch: Rc<RefCell<Fetch>>) {
+        *fetch.borrow_mut() = Fetch::Loading;
+        let asset = words_asset(difficulty);
+        spawn_local(async move {
+            *fetch.borrow_mut() = match fetch_words(asset).await {
+                Ok(words) => Fetch::Ready(difficulty, words),
+                Err(reason) => Fetch::Failed(reason),
+            };
+        });
+    }
+
     pub fn run() -> Result<(), Box<dyn Error>> {
         console_error_panic_hook::set_once();
 
@@ -50,6 +115,11 @@ mod wasm {
         // settings from localStorage put the flow on the resume step
         app.popup = Some(SettingsPopup::new(saved));
 
+        // Difficulty the current `all_words` is cut at. The embed covers easy
+        // and medium; anything harder is fetched before it can be asked.
+        let mut loaded = Difficulty::Medium;
+        let fetch: Rc<RefCell<Fetch>> = Rc::new(RefCell::new(Fetch::Idle));
+
         let mut quit = false;
         terminal.draw_web(move |frame| {
             while let Some(input) = inputs.borrow_mut().pop_front() {
@@ -64,6 +134,48 @@ mod wasm {
                     frame.area(),
                 );
                 return;
+            }
+            // Hard and nightmare need words the embed does not carry. Once the
+            // settings popup is out of the way, fetch the list the selected
+            // difficulty needs and show a notice while the request is in flight.
+            if app.popup.is_none() && loaded.threshold() > app.settings.difficulty.threshold() {
+                // a match scrutinee's temporaries live until the match ends, so
+                // the state goes into a local first: the arms re-borrow `fetch`
+                let current = std::mem::replace(&mut *fetch.borrow_mut(), Fetch::Idle);
+                match current {
+                    Fetch::Idle => {
+                        start_fetch(app.settings.difficulty, Rc::clone(&fetch));
+                        frame.render_widget(
+                            ratatui::widgets::Paragraph::new("loading words…"),
+                            frame.area(),
+                        );
+                        return;
+                    }
+                    Fetch::Loading => {
+                        *fetch.borrow_mut() = Fetch::Loading;
+                        frame.render_widget(
+                            ratatui::widgets::Paragraph::new("loading words…"),
+                            frame.area(),
+                        );
+                        return;
+                    }
+                    Fetch::Ready(difficulty, words) => {
+                        app.all_words = words;
+                        loaded = difficulty;
+                        let settings = app.settings.clone();
+                        app.apply_settings(settings);
+                    }
+                    Fetch::Failed(reason) => {
+                        frame.render_widget(
+                            ratatui::widgets::Paragraph::new(format!(
+                                "could not load words: {reason}"
+                            )),
+                            frame.area(),
+                        );
+                        *fetch.borrow_mut() = Fetch::Failed(reason);
+                        return;
+                    }
+                }
             }
             app.ensure_question();
             app.render(frame);

@@ -5,6 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <base data-trunk-public-url />
     <link data-trunk rel="rust" href="../Cargo.toml" data-bin="german-casing-trainer-web" />
+    <!-- hard and nightmare word lists, fetched on demand by the wasm build -->
+    <link data-trunk rel="copy-file" href="words-hard.json" />
+    <link data-trunk rel="copy-file" href="words-nightmare.json" />
     <title>german casing trainer</title>
     <style>
       body {
