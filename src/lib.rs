@@ -741,7 +741,7 @@ impl App {
         let input = Paragraph::new(self.input.as_str())
             .style(match self.input_mode {
                 InputMode::Answer => Style::default(),
-                InputMode::Question => Style::default().fg(Color::Yellow),
+                InputMode::Question => Style::default().fg(Color::Cyan),
             })
             .block(Block::bordered().title("Input"));
         frame.render_widget(input, input_area);
