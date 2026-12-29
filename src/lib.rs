@@ -11,8 +11,11 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span, Text as RatatuiText};
 use ratatui::widgets::{Block, Clear, List, ListItem, Paragraph};
 use serde::{Deserialize, Serialize};
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::from_reader;
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs::File;
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::BufReader;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -63,16 +66,47 @@ impl Default for Settings {
     }
 }
 
-/// Write the settings to `settings.json`.
+/// Both stores hold the same serde JSON: `settings.json` in the working
+/// directory natively, a localStorage key of the same name in a browser tab.
+const SETTINGS_KEY: &str = "settings.json";
+
+/// Write the settings, to `settings.json` natively or to localStorage on wasm.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn save_settings(settings: &Settings) -> std::io::Result<()> {
     let json = serde_json::to_string(settings).map_err(std::io::Error::other)?;
-    std::fs::write("settings.json", json)
+    std::fs::write(SETTINGS_KEY, json)
 }
 
-/// Settings from `settings.json`, when one exists and parses. Asks nothing.
+#[cfg(target_arch = "wasm32")]
+pub fn save_settings(settings: &Settings) -> std::io::Result<()> {
+    let json = serde_json::to_string(settings).map_err(std::io::Error::other)?;
+    // a browser that blocks storage (private mode) has nowhere to put them
+    let storage = storage().ok_or_else(|| std::io::Error::other("no localStorage"))?;
+    storage
+        .set_item(SETTINGS_KEY, &json)
+        .map_err(|e| std::io::Error::other(format!("{e:?}")))?;
+    Ok(())
+}
+
+/// Settings from the store, when one exists and parses. Asks nothing.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn load_saved_settings() -> Option<Settings> {
-    let reader = BufReader::new(File::open("settings.json").ok()?);
-    match from_reader::<_, Settings>(reader) {
+    parse_settings(&std::fs::read_to_string(SETTINGS_KEY).ok()?)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn load_saved_settings() -> Option<Settings> {
+    parse_settings(&storage()?.get_item(SETTINGS_KEY).ok()??)
+}
+
+/// localStorage in the browser tab, when there is one and the browser allows it.
+#[cfg(target_arch = "wasm32")]
+fn storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.local_storage().ok().flatten()
+}
+
+fn parse_settings(json: &str) -> Option<Settings> {
+    match serde_json::from_str(json) {
         Ok(data) => Some(data),
         Err(e) => {
             println!("error loading previous settings: {e}");
@@ -1167,6 +1201,16 @@ mod tests {
         super::save_settings(&settings).unwrap();
 
         assert_eq!(super::load_saved_settings(), Some(settings));
+    }
+
+    /// A store holding garbage counts as no settings at all, so the popup asks
+    /// from scratch instead of failing to open. Both stores parse the same way.
+    #[test]
+    fn test_corrupt_saved_settings_are_ignored() {
+        let _settings = SettingsFile::new();
+        std::fs::write("settings.json", "{not json").unwrap();
+
+        assert_eq!(load_saved_settings(), None);
     }
 
     #[test]

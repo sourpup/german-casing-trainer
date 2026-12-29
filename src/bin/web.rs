@@ -5,7 +5,7 @@
 mod wasm {
     use std::{cell::RefCell, collections::VecDeque, error::Error, rc::Rc};
 
-    use german_casing_trainer::{App, Input, Settings, SettingsPopup, parse_words};
+    use german_casing_trainer::{App, Input, SettingsPopup, load_saved_settings, parse_words};
     use ratzilla::{DomBackend, WebRenderer, event::KeyEvent};
 
     const TERMINAL_ID: &str = "trainer-terminal";
@@ -45,8 +45,10 @@ mod wasm {
         });
 
         // WORD_SEED has no meaning in a browser, so the session is unseeded
-        let mut app = App::new(parse_words(WORDS)?, Settings::default(), None);
-        app.popup = Some(SettingsPopup::new(None));
+        let saved = load_saved_settings();
+        let mut app = App::new(parse_words(WORDS)?, saved.clone().unwrap_or_default(), None);
+        // settings from localStorage put the flow on the resume step
+        app.popup = Some(SettingsPopup::new(saved));
 
         let mut quit = false;
         terminal.draw_web(move |frame| {
