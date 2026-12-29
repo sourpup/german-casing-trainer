@@ -1,0 +1,32 @@
+name: Check wasm build
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  wasm:
+    name: cargo check (wasm32-unknown-unknown)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      # nothing else builds the wasm target, so without this commits 4-6 rot
+      # silently and the breakage only shows up in a browser weeks later
+      - name: Check library and web binary
+        run: cargo check --target wasm32-unknown-unknown --lib --bin german-casing-trainer-web
